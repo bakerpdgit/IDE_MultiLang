@@ -16,28 +16,12 @@ import { TRACE_MAX_STEPS, type TraceStep } from '../ide/trace/format';
 import { InputQueue, Output, OutputLimitError, onMessages, post } from './common';
 import { bootJavaToolchain, describeError, type Toolchain } from './java/bootRuntime';
 import { compileAndRun, type RunRequest as JavaRunRequest, type TraceCallbacks } from './java/javaPipeline';
-import { instrumentJava, TRACE_SOURCE_PATH, traceSource, type JavaTraceParser } from './java/javaTrace';
+import { instrumentJava, TRACE_SOURCE_PATH, traceSource } from './java/javaTrace';
 import { setRuntimeBasePath, type CompilerDiagnostic } from './java/types';
+import { loadTraceParser } from './treeSitter';
 
 let toolchain: Promise<Toolchain> | null = null;
 let base = '';
-let parser: Promise<JavaTraceParser> | null = null;
-
-/** tree-sitter and its Java grammar, from public/runtimes/tree-sitter (scripts/copy-runtimes.mjs). */
-function loadParser(): Promise<JavaTraceParser> {
-  parser ??= (async () => {
-    const dir = `${base}runtimes/tree-sitter/`;
-    const { Parser, Language } = await import('web-tree-sitter');
-    await Parser.init({ locateFile: (name: string) => dir + name });
-    const p = new Parser();
-    p.setLanguage(await Language.load(`${dir}tree-sitter-java.wasm`));
-    return p;
-  })();
-  parser.catch(() => {
-    parser = null;
-  });
-  return parser;
-}
 
 const STEPS: Record<string, string> = {
   'import the TeaVM loader': 'Loading Java…',
@@ -133,7 +117,7 @@ async function run(id: number, req: RunRequest): Promise<void> {
   if (req.trace) {
     try {
       post({ type: 'status', text: 'Preparing the trace…' });
-      const traced = instrumentJava(req.code, await loadParser());
+      const traced = instrumentJava(req.code, await loadTraceParser(base, 'tree-sitter-java.wasm'));
       if ('code' in traced) {
         request.trace = { sources: [{ path, text: traced.code }], recorder: { path: TRACE_SOURCE_PATH, text: traceSource(TRACE_MAX_STEPS) } };
       } else if (!/syntax error/.test(traced.reason)) {

@@ -11,7 +11,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Fast feedback: type errors and the pure-logic tests, no runtimes needed.
+  # Fast feedback: type errors and the unit tests. The C++ trace tests compile with the real Clang,
+  # which copy-runtimes downloads (they skip themselves without it).
   unit:
     runs-on: ubuntu-latest
     steps:
@@ -21,6 +22,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - name: Fetch clang and lld
+        run: node scripts/copy-runtimes.mjs
       - name: Typecheck
         run: npm run typecheck
       - name: Unit tests

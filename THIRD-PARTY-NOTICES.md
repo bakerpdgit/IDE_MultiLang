@@ -16,7 +16,7 @@ free redistribution as long as its notices travel with it, which is what this fi
 | C++ | [wasm-clang](https://github.com/binji/wasm-clang) by Ben Smith: `memfs`, `sysroot.tar` (wasi-libc, libc++, libc++abi) and the host glue `src/workers/cpp/wasmClang.ts` is derived from | Apache-2.0; the sysroot's libraries are MIT / Apache-2.0 WITH LLVM-exception | committed in `public/runtimes/wasm-clang/` |
 | all | [CodeMirror 6](https://codemirror.net) and its language packages | MIT, © Marijn Haverbeke and others | npm |
 | JavaScript | [Acorn](https://github.com/acornjs/acorn) (parsing for syntax errors and the trace) | MIT | npm |
-| Java | [web-tree-sitter](https://github.com/tree-sitter/tree-sitter) and [tree-sitter-java](https://github.com/tree-sitter/tree-sitter-java) (parsing for the trace) | MIT | the npm packages, copied into `public/runtimes/tree-sitter/` by `scripts/copy-runtimes.mjs` |
+| Java, C++ | [web-tree-sitter](https://github.com/tree-sitter/tree-sitter), [tree-sitter-java](https://github.com/tree-sitter/tree-sitter-java) and [tree-sitter-cpp](https://github.com/tree-sitter/tree-sitter-cpp) (parsing for the trace) | MIT | the npm packages, copied into `public/runtimes/tree-sitter/` by `scripts/copy-runtimes.mjs` |
 
 .NET, Visual Basic and Microsoft are trademarks of the Microsoft group of companies; Java is a
 trademark of Oracle. MultiCoder is not affiliated with or endorsed by either.

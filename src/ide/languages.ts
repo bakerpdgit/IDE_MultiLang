@@ -86,7 +86,7 @@ public class Main {
     family: 'cpp',
     indent: '    ',
     editor: () => cpp(),
-    trace: false,
+    trace: true,
     starter: `#include <iostream>
 #include <string>
 using namespace std;

@@ -39,7 +39,7 @@ CodeMirror closes brackets as you type.
 | `pyodide/` | no | `scripts/copy-runtimes.mjs`, from the pinned `pyodide` npm package |
 | `teavm/` | yes (~7 MB) | copied from jcoder, which builds it from source (strict mode, fixes javac's annotations) |
 | `dotnet/` | no (~50 MB) | `npm run build:runtime` |
-| `tree-sitter/` | no | `copy-runtimes.mjs`, from the `web-tree-sitter` and `tree-sitter-java` npm packages (Java's trace) |
+| `tree-sitter/` | no | `copy-runtimes.mjs`, from the `web-tree-sitter`, `tree-sitter-java` and `tree-sitter-cpp` npm packages (the Java and C++ traces) |
 | `wasm-clang/` | yes, except `clang` and `lld` | memfs and sysroot from CppEditor; clang/lld by `copy-runtimes.mjs` (from `../CppEditor/toolchain` or the CppEditor GitHub release) |
 
 `clang` (30 MB) and `lld` (19 MB) exceed Cloudflare Pages' 25 MiB per-file limit, so `pack-embed.mjs`
@@ -128,6 +128,21 @@ bundle. The secrets are `CLOUDFLARE_API_TOKEN` (Cloudflare Pages: Edit) and `CLO
   and lld modules are compiled once per worker.
 - No C++ exceptions (`-cc1` defaults to none; enabling them needs a sysroot built with EH).
   `clock_time_get` is implemented so `time(0)` and `<chrono>` work.
+- **Trace** (`cpp/cppTrace.ts`): tree-sitter parses the source and calls are spliced in on the same
+  lines (`__mc::__F __mc_f("name");` first in each body, `__mc::__l(line, "a,b", a, b);` before each
+  statement, `return __mc::__r(line, e)`, a public `__mc_fields` on each class and struct). The
+  recorder is C++ source put in front of the program, then `#line 1 "main.cpp"`; it keeps each
+  frame's variables as addresses plus a typed reader, so a caller's variables are read afresh at
+  every step. Values are read with `if constexpr` and SFINAE (containers by `begin`/`end`, adaptors
+  through a derived class reaching their protected `c`), never by calling student code, and a
+  pointer is followed only inside `__builtin_wasm_memory_size`. Everything spliced in is named
+  `__…`, out of reach of a student's `#define F first`. Steps go to stderr as `\x02T` + JSON + newline
+  (`TraceStream` takes them out); the limit writes `\x02T!` and `_Exit(0)`s. Clang refusing the
+  traced source builds the program as written and runs it with a note: keep that fallback. This
+  Clang's wasm backend has no atomics, so the recorder must not have a function-local static or
+  `inline` variable with a constructor (its guard is an atomic). `test/cppTrace.test.ts` compiles
+  traced programs with the real Clang (skipped without `public/runtimes/wasm-clang/clang`), and
+  `test/fixtures/cppTrace/` holds programs of many shapes that must print the same traced.
 
 ### Embed bundle
 - Both Vite configs use `base: './'`, so worker URLs resolve relative to the module

@@ -19,10 +19,11 @@ for (const f of PYODIDE_FILES) {
 }
 console.log(`runtimes: pyodide ${version} (${copied} file(s) copied)`);
 
-// tree-sitter and its Java grammar, for Java's trace instrumentation (src/workers/java/javaTrace.ts).
+// tree-sitter and its Java and C++ grammars, for the trace instrumenters (src/workers/java/javaTrace.ts,
+// src/workers/cpp/cppTrace.ts).
 const treeSitterDir = join(root, 'public', 'runtimes', 'tree-sitter');
 mkdirSync(treeSitterDir, { recursive: true });
-for (const [pkg, file] of [['web-tree-sitter', 'web-tree-sitter.wasm'], ['tree-sitter-java', 'tree-sitter-java.wasm']]) {
+for (const [pkg, file] of [['web-tree-sitter', 'web-tree-sitter.wasm'], ['tree-sitter-java', 'tree-sitter-java.wasm'], ['tree-sitter-cpp', 'tree-sitter-cpp.wasm']]) {
   const from = join(root, 'node_modules', pkg, file);
   const to = join(treeSitterDir, file);
   if (existsSync(to) && statSync(to).size === statSync(from).size && statSync(to).mtimeMs >= statSync(from).mtimeMs) continue;

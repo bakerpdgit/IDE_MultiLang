@@ -29,6 +29,13 @@ for (const [lang, code, first] of [
       '        int total = 0;\n        for (int n : nums) total += n;\n        System.out.println(total);\n    }\n}\n',
     5,
   ],
+  [
+    'cpp',
+    '#include <iostream>\n#include <vector>\nusing namespace std;\n\nint main() {\n    vector<int> nums = {1, 2};\n' +
+      '    vector<int>& alias = nums;\n    alias.push_back(3);\n    int total = 0;\n    for (int n : nums) total += n;\n' +
+      '    cout << total << endl;\n}\n',
+    6,
+  ],
 ] as const) {
   test(`${lang} trace: the slider moves the line and shows the variables`, async ({ page }) => {
     const errors = watchForErrors(page);
