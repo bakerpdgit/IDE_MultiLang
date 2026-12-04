@@ -55,11 +55,25 @@ jobs:
       # which e2e/embed.spec.ts serves.
       - name: Build the site and the embed bundle
         run: npm run build
+        env:
+          # Written into the embed zip's README and example (scripts/pack-embed.mjs).
+          MULTICODER_URL: https://ide.classinteractives.co.uk/
 
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
       - name: End-to-end tests
         run: npm run test:e2e
+
+      # Only main, and only once every test has passed. The site is uploaded as built here, .NET
+      # bundle included (Cloudflare's own builders cannot make it); run from the repository root,
+      # wrangler also uploads functions/, which serves clang and lld.
+      - name: Deploy to Cloudflare Pages
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy dist --project-name idemulti --branch main --commit-dirty=true
 
       - name: Upload Playwright results on failure
         if: failure()

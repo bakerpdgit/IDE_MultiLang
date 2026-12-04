@@ -46,6 +46,11 @@ CodeMirror closes brackets as you type.
 deletes them from `dist/` and the Pages Function streams them from the release. `pack-embed.mjs` warns
 about any other file over the limit.
 
+**Deploying:** the CI `e2e` job uploads `dist/` (and `functions/`) to the Cloudflare Pages project
+`idemulti` (https://ide.classinteractives.co.uk, also https://idemulti.pages.dev) with wrangler, on pushes to `main` once every test has passed.
+It is a Direct Upload project, not Git-connected, because Cloudflare's builders cannot make the .NET
+bundle. The secrets are `CLOUDFLARE_API_TOKEN` (Cloudflare Pages: Edit) and `CLOUDFLARE_ACCOUNT_ID`.
+
 ## Design rules
 
 - **No cross-origin isolation, no SharedArrayBuffer.** All input comes from the Test Input box up
