@@ -39,6 +39,10 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
+      # The runner image has a newer SDK too, which dotnet would otherwise pick (and build net11.0
+      # against workload packs that are not there).
+      - name: Use the .NET 10 SDK
+        run: dotnet new globaljson --force --sdk-version "$(dotnet --list-sdks | awk '/^10\./ { v = $1 } END { print v }')"
       - name: Install the wasm-tools workload
         run: dotnet workload install wasm-tools
       - run: npm ci
