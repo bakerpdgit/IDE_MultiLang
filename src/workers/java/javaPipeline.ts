@@ -21,6 +21,7 @@ import { COMMAND_CHAR, FILE_SUPPORT_PATH } from './javaFileSystem'
 import { describeError, type Toolchain } from './bootRuntime'
 import { FileBridge, type FileChange, type FileSnapshot } from './fileBridge'
 import type { TeaVMCompilerDiagnostic, TeaVMImports } from './teavmRuntime'
+import { TRACE_SOURCE_PATH } from './javaTrace'
 
 export interface RunRequest {
   sources: Array<{ path: string; text: string }>
@@ -31,7 +32,28 @@ export interface RunRequest {
    * reads and writes these; see `FileBridge`.
    */
   files: FileSnapshot[]
+  /**
+   * A traced run (multicoder): `sources` instrumented by javaTrace.ts, compiled in place of the
+   * originals with the recorder beside them. The pre-flight checks still read the originals.
+   */
+  trace?: { sources: Array<{ path: string; text: string }>; recorder: { path: string; text: string } }
 }
+
+/** What a traced run's recorder reports, step by step, through the stderr channel. */
+export interface TraceCallbacks {
+  /** One step's JSON, without `out`; stdout has been flushed first. */
+  step(json: string): void
+  /** The step limit was reached and the recorder is stopping the program. */
+  limit(): void
+  /** The program ended with an exception nobody caught, explained as Java would print it. */
+  uncaught(message: string): void
+}
+
+/**
+ * How a run ended. `trace-refused`: javac or TeaVM would not take the traced sources, so nothing
+ * was reported or run, and the caller runs the program again without them.
+ */
+export type RunOutcome = 'ran' | 'failed' | 'trace-refused'
 
 export interface RunCallbacks {
   onStatus(phase: RunnerPhase, detail?: string): void
@@ -51,6 +73,7 @@ export interface RunCallbacks {
   onFilesChanged(changes: FileChange[], createdFolders: string[]): void
   onExit(code: number): void
   verbose: boolean
+  trace?: TraceCallbacks
 }
 
 /**
@@ -103,6 +126,8 @@ export class InputBridge {
     private readonly readLine: () => string | null,
     /** Absent when the program has no filesystem, as in the UI-thread host. */
     private readonly files?: FileBridge,
+    /** A trace step (`T…` commands); they want no reply. */
+    private readonly onTrace?: (body: string) => void,
   ) {}
 
   /**
@@ -147,6 +172,10 @@ export class InputBridge {
     this.stderrMode = 'output'
     const command = this.command
     this.command = ''
+    if (command.startsWith('T')) {
+      this.onTrace?.(command.slice(1))
+      return
+    }
     if (!this.files) {
       this.stage(null)
       return
@@ -516,7 +545,7 @@ export async function compileAndRun(
   toolchain: Toolchain,
   request: RunRequest,
   callbacks: RunCallbacks,
-): Promise<void> {
+): Promise<RunOutcome> {
   // A compiler is good for one run only; see Toolchain.createSession.
   const { compiler, diagnostics: collected } = toolchain.createSession()
 
@@ -526,7 +555,12 @@ export async function compileAndRun(
   const preflight = checkUnsupportedApis(request.sources).map(toPreflightDiagnostic)
 
   const publish = (extra: CompilerDiagnostic[] = []) =>
-    callbacks.onDiagnostics([...preflight, ...collected.map(toDiagnostic), ...extra])
+    callbacks.onDiagnostics([
+      ...preflight,
+      // The trace recorder's own warnings are nobody's business; its errors mean an untraced run.
+      ...collected.filter(raw => raw.fileName !== TRACE_SOURCE_PATH).map(toDiagnostic),
+      ...extra,
+    ])
 
   // Every way out of this function has to clear the phase as well as report the
   // exit code, or a compilation that fails leaves the status line reading
@@ -539,11 +573,13 @@ export async function compileAndRun(
   if (preflight.some(problem => problem.severity === 'error')) {
     publish()
     finish(1)
-    return
+    return 'failed'
   }
+  const traced = request.trace
 
   // ── javac: .java → .class ────────────────────────────────────────────
-  const { units, fileSupportBlockedBy } = planCompilation(request.sources)
+  const { units, fileSupportBlockedBy } = planCompilation(traced?.sources ?? request.sources)
+  if (traced) units.push({ ...traced.recorder, injected: true })
   if (fileSupportBlockedBy.length > 0) {
     // Their class wins, but reading files is off, and a later "cannot find
     // symbol: Files" would be baffling on its own.
@@ -561,14 +597,16 @@ export async function compileAndRun(
   try {
     compiled = compiler.compile()
   } catch (error) {
+    if (traced) return 'trace-refused'
     publish([syntheticError(javacCrashMessage(error))])
     finish(1)
-    return
+    return 'failed'
   }
   if (!compiled) {
+    if (traced) return 'trace-refused'
     publish()
     finish(1)
-    return
+    return 'failed'
   }
 
   // ── Pick an entry point ─────────────────────────────────────────────
@@ -582,7 +620,7 @@ export async function compileAndRun(
       '    public static void main(String[] args)',
     )])
     finish(1)
-    return
+    return 'failed'
   }
 
   // ── TeaVM: .class → .wasm ───────────────────────────────────────────
@@ -595,22 +633,25 @@ export async function compileAndRun(
     // ClassCastException catchable. Teaching is worth the lost speed.
     generated = compiler.generateWebAssembly({ outputName: 'app', mainClass, strictMode: true })
   } catch (error) {
+    if (traced) return 'trace-refused'
     publish([syntheticError(`WebAssembly generation failed: ${describeError(error)}`)])
     finish(1)
-    return
+    return 'failed'
   }
+  if (!generated && traced) return 'trace-refused'
   publish()
   if (!generated) {
     finish(1)
-    return
+    return 'failed'
   }
 
   const wasm = compiler.getWebAssemblyOutputFile('app.wasm')
   if (!wasm) {
+    if (traced) return 'trace-refused'
     const produced = compiler.listWebAssemblyOutputFiles().join(', ') || '(none)'
     publish([syntheticError(noOutputMessage(produced))])
     finish(1)
-    return
+    return 'failed'
   }
   if (callbacks.verbose) {
     console.log('[jcoder] generated', compiler.listWebAssemblyOutputFiles().join(', '))
@@ -620,6 +661,7 @@ export async function compileAndRun(
   const files = new FileBridge(request.files)
   await runGenerated(toolchain.load, wasm, request.args, callbacks, files)
   callbacks.onFilesChanged(files.changedFiles(), files.createdFolders())
+  return 'ran'
 }
 
 async function runGenerated(
@@ -638,7 +680,16 @@ async function runGenerated(
     stdout.flush()
     stderr.flush()
     return callbacks.readLine()
-  }, files)
+  }, files, (body) => {
+    // The step records how much output there is by now, so all of it must have arrived.
+    stdout.flush()
+    stderr.flush()
+    if (body === '!') {
+      traceLimited = true
+      callbacks.trace?.limit()
+    } else callbacks.trace?.step(body)
+  })
+  let traceLimited = false
 
   // Set by `captureThrows` each time the program constructs a Throwable, so
   // that an uncaught one can still be named after it has crossed into
@@ -686,8 +737,13 @@ async function runGenerated(
   } catch (error) {
     stdout.flush()
     stderr.flush()
-    callbacks.writeStderr(explainRuntimeError(error, lastThrown) + '\n')
-    exitCode = 1
+    // The trace's own stop is not the program's failure: the host says why it ended.
+    if (!traceLimited) {
+      const explained = explainRuntimeError(error, lastThrown)
+      callbacks.writeStderr(explained + '\n')
+      callbacks.trace?.uncaught(explained.split('\n')[0]!.replace(/^Exception in thread "main" /, ''))
+      exitCode = 1
+    }
   } finally {
     stdout.flush()
     stderr.flush()

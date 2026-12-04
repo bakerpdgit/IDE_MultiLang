@@ -67,7 +67,7 @@ console.log(\`Hello, \${name}!\`);
     family: 'java',
     indent: '    ',
     editor: () => java(),
-    trace: false,
+    trace: true,
     starter: `import java.util.Scanner;
 
 public class Main {

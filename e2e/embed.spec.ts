@@ -53,5 +53,12 @@ test('the embed bundle runs Python and Java from another site', async ({ page })
     return ide.run();
   });
   expect(java.output).toContain('440');
+  // Java's trace loads tree-sitter in the worker, from the bundle's own site.
+  await page.getByText('Trace', { exact: true }).first().click();
+  const traced = await page.evaluate(() => (window as unknown as { ide: { run(): Promise<{ exitCode: number; output: string }> } }).ide.run());
+  expect(traced.output).not.toContain('could not');
+  const slider = page.getByRole('slider', { name: 'Trace step' });
+  await expect(slider).toBeVisible();
+  expect(Number(await slider.getAttribute('max'))).toBeGreaterThanOrEqual(1);
   expect(errors).toEqual([]);
 });

@@ -9,7 +9,7 @@ a drop-in bundle (`mountIDE`) meant to replace the editor on the Cuttle competit
 ```
 npm run dev          # Vite on :3000 (predev copies runtimes into public/runtimes/)
 npm run build        # typecheck, site → dist/, embed → dist-embed/, then scripts/pack-embed.mjs
-npm test             # vitest (pure logic, injected-Java checks, JS trace instrumentation)
+npm test             # vitest (pure logic, injected-Java checks, JS and Java trace instrumentation)
 npm run test:e2e     # Playwright against the dev server; embed.spec needs `npm run build` first
 npm run build:runtime        # rebuild public/runtimes/dotnet from runtime/ (needs .NET SDK + wasm-tools)
 npm run build:runtime:win    # the same in PowerShell
@@ -39,6 +39,7 @@ CodeMirror closes brackets as you type.
 | `pyodide/` | no | `scripts/copy-runtimes.mjs`, from the pinned `pyodide` npm package |
 | `teavm/` | yes (~7 MB) | copied from jcoder, which builds it from source (strict mode, fixes javac's annotations) |
 | `dotnet/` | no (~50 MB) | `npm run build:runtime` |
+| `tree-sitter/` | no | `copy-runtimes.mjs`, from the `web-tree-sitter` and `tree-sitter-java` npm packages (Java's trace) |
 | `wasm-clang/` | yes, except `clang` and `lld` | memfs and sysroot from CppEditor; clang/lld by `copy-runtimes.mjs` (from `../CppEditor/toolchain` or the CppEditor GitHub release) |
 
 `clang` (30 MB) and `lld` (19 MB) exceed Cloudflare Pages' 25 MiB per-file limit, so `pack-embed.mjs`
@@ -78,6 +79,19 @@ about any other file over the limit.
 - `BufferedReader(new InputStreamReader(System.in))` works through an injected `InputStreamReader`
   that reads console lines over the same channel as the injected `Scanner`. `PrintWriter` is injected
   too (it wraps `System.out` and file writers, `printf`, try-with-resources).
+- **Trace** (`java/javaTrace.ts`): tree-sitter parses the source and calls are spliced in on the same
+  lines (a step before each statement, `e`/`try…finally x` around each method, constructor and block
+  lambda, `return r(line, …)`, `implements __McFields` on each class and record so objects can be
+  shown without reflection). The recorder `__McTrace` (Java, in the same file) sends each step as
+  JSON over the stderr command channel (`COMMAND_CHAR` + `T`); `InputBridge.finishCommand` hands it
+  on. Locals are listed only when surely assigned and only the innermost function's (a lambda may
+  read only effectively final captures). javac refusing the traced source returns `trace-refused`
+  and the worker runs it again untraced with a note: keep that fallback. The step limit throws
+  `__McTraceLimit extends Error`, so `catch (Exception e)` does not swallow it. TeaVM's
+  `getSimpleName()` throws for array classes, so the recorder names arrays itself, and nothing in
+  it may throw into the program. `test/javaTrace.test.ts` compiles and runs traced programs with a
+  desktop JDK (skipped without `javac`); the browser is still the final check for TeaVM's class
+  library.
 
 ### .NET
 - The worker defines `importScripts` and `dotnetSidecar` before dotnet.js loads, or the runtime

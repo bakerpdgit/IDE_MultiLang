@@ -19,6 +19,17 @@ for (const f of PYODIDE_FILES) {
 }
 console.log(`runtimes: pyodide ${version} (${copied} file(s) copied)`);
 
+// tree-sitter and its Java grammar, for Java's trace instrumentation (src/workers/java/javaTrace.ts).
+const treeSitterDir = join(root, 'public', 'runtimes', 'tree-sitter');
+mkdirSync(treeSitterDir, { recursive: true });
+for (const [pkg, file] of [['web-tree-sitter', 'web-tree-sitter.wasm'], ['tree-sitter-java', 'tree-sitter-java.wasm']]) {
+  const from = join(root, 'node_modules', pkg, file);
+  const to = join(treeSitterDir, file);
+  if (existsSync(to) && statSync(to).size === statSync(from).size && statSync(to).mtimeMs >= statSync(from).mtimeMs) continue;
+  copyFileSync(from, to);
+  console.log(`runtimes: ${file} copied`);
+}
+
 // clang and lld for C++: too big for git and for Cloudflare Pages (see functions/runtimes/wasm-clang).
 // Taken from a CppEditor checkout beside this one if there is one, else from its GitHub release.
 const clangDir = join(root, 'public', 'runtimes', 'wasm-clang');

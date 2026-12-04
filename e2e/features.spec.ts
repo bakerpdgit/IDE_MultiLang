@@ -22,6 +22,13 @@ for (const [lang, code, first] of [
       '        Dim total = nums.Sum()\n        Console.WriteLine(total)\n    End Sub\nEnd Module\n',
     3,
   ],
+  [
+    'java',
+    'import java.util.*;\n\npublic class Main {\n    public static void main(String[] args) {\n' +
+      '        List<Integer> nums = new ArrayList<>(List.of(1, 2));\n        List<Integer> alias = nums;\n        alias.add(3);\n' +
+      '        int total = 0;\n        for (int n : nums) total += n;\n        System.out.println(total);\n    }\n}\n',
+    5,
+  ],
 ] as const) {
   test(`${lang} trace: the slider moves the line and shows the variables`, async ({ page }) => {
     const errors = watchForErrors(page);

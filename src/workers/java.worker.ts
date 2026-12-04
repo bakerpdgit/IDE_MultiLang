@@ -5,16 +5,39 @@
  *
  * Input comes from the Test Input through jcoder's InputBridge: its `readLine` callback simply
  * takes the next line, so nothing ever blocks. Files go through jcoder's FileBridge.
+ *
+ * Trace: the source is instrumented (java/javaTrace.ts, with tree-sitter's Java grammar, loaded
+ * the first time Trace is on) and compiled with the recorder. If javac will not take the traced
+ * source, the program runs again untraced with a note.
  */
 import type { Diagnostic, RunFile, RunRequest } from '../ide/runner/protocol';
 import { RESULT_MAX_FILE_BYTES, RESULT_MAX_FILES } from '../ide/runner/protocol';
+import { TRACE_MAX_STEPS, type TraceStep } from '../ide/trace/format';
 import { InputQueue, Output, OutputLimitError, onMessages, post } from './common';
 import { bootJavaToolchain, describeError, type Toolchain } from './java/bootRuntime';
-import { compileAndRun } from './java/javaPipeline';
+import { compileAndRun, type RunRequest as JavaRunRequest, type TraceCallbacks } from './java/javaPipeline';
+import { instrumentJava, TRACE_SOURCE_PATH, traceSource, type JavaTraceParser } from './java/javaTrace';
 import { setRuntimeBasePath, type CompilerDiagnostic } from './java/types';
 
 let toolchain: Promise<Toolchain> | null = null;
 let base = '';
+let parser: Promise<JavaTraceParser> | null = null;
+
+/** tree-sitter and its Java grammar, from public/runtimes/tree-sitter (scripts/copy-runtimes.mjs). */
+function loadParser(): Promise<JavaTraceParser> {
+  parser ??= (async () => {
+    const dir = `${base}runtimes/tree-sitter/`;
+    const { Parser, Language } = await import('web-tree-sitter');
+    await Parser.init({ locateFile: (name: string) => dir + name });
+    const p = new Parser();
+    p.setLanguage(await Language.load(`${dir}tree-sitter-java.wasm`));
+    return p;
+  })();
+  parser.catch(() => {
+    parser = null;
+  });
+  return parser;
+}
 
 const STEPS: Record<string, string> = {
   'import the TeaVM loader': 'Loading Java…',
@@ -75,18 +98,60 @@ async function run(id: number, req: RunRequest): Promise<void> {
     return;
   }
   const out = new Output();
-  const input = new InputQueue(req.input);
   const path = `/${javaFileName(req.code)}`;
   let exitCode = 0;
   let files: RunFile[] | null = null;
   const start = new Map(req.files.map((f) => [f.name, f.data]));
   const seen = new Set<string>();
+  const notes: string[] = [];
+  const request: JavaRunRequest = {
+    sources: [{ path, text: req.code }],
+    args: [],
+    mainClass: null,
+    files: req.files.map((f) => ({ path: `/${f.name}`, bytes: f.data })),
+  };
+
+  // The trace: the steps the recorder sends, stamped with how much output there was by then.
+  const steps: Omit<TraceStep, 'out'>[] = [];
+  const outAt: number[] = [];
+  let truncated = false;
+  const traceCallbacks: TraceCallbacks = {
+    step: (json) => {
+      steps.push(JSON.parse(json) as Omit<TraceStep, 'out'>);
+      outAt.push(out.chars);
+    },
+    limit: () => {
+      truncated = true;
+    },
+    uncaught: (message) => {
+      const last = steps[steps.length - 1];
+      if (!last) return;
+      steps.push({ ...last, event: 'exception', note: message });
+      outAt.push(out.chars);
+    },
+  };
+  if (req.trace) {
+    try {
+      post({ type: 'status', text: 'Preparing the trace…' });
+      const traced = instrumentJava(req.code, await loadParser());
+      if ('code' in traced) {
+        request.trace = { sources: [{ path, text: traced.code }], recorder: { path: TRACE_SOURCE_PATH, text: traceSource(TRACE_MAX_STEPS) } };
+      } else if (!/syntax error/.test(traced.reason)) {
+        notes.push(`[${traced.reason}, so it ran without one]`);
+      }
+    } catch (e) {
+      notes.push(`[The trace could not be prepared (${describeError(e)}), so the program ran without one]`);
+    }
+  }
+
   post({ type: 'status', text: 'Compiling…' });
-  try {
-    await compileAndRun(
+  const attempt = (traced: boolean) => {
+    const input = new InputQueue(req.input);
+    return compileAndRun(
       tc,
-      { sources: [{ path, text: req.code }], args: [], mainClass: null, files: req.files.map((f) => ({ path: `/${f.name}`, bytes: f.data })) },
+      traced ? request : { ...request, trace: undefined },
       {
+        trace: traced ? traceCallbacks : undefined,
         verbose: false,
         onStatus: (phase) => {
           if (phase === 'compiling') post({ type: 'status', text: 'Compiling…' });
@@ -116,6 +181,18 @@ async function run(id: number, req: RunRequest): Promise<void> {
         },
       },
     );
+  };
+  try {
+    let outcome = await attempt(!!request.trace);
+    if (outcome === 'trace-refused') {
+      outcome = await attempt(false);
+      // A program that does not compile says so itself; one that does ran without its trace.
+      if (outcome === 'ran') notes.push('[Trace could not follow this program, so it ran without one]');
+    }
+    if (truncated) {
+      exitCode = 0;
+      notes.push(`[Trace stopped the program after ${TRACE_MAX_STEPS.toLocaleString()} steps]`);
+    }
   } catch (e) {
     if (!(e instanceof OutputLimitError)) {
       out.write('err', `The Java toolchain failed: ${describeError(e)}\n`);
@@ -127,6 +204,10 @@ async function run(id: number, req: RunRequest): Promise<void> {
   } catch {
     /* capped */
   }
+  for (const s of notes) post({ type: 'info', s: `
+${s}
+` });
+  if (steps.length) post({ type: 'trace', trace: { steps: steps.map((s, i) => ({ ...s, out: outAt[i]! })), truncated } });
   const all: RunFile[] = files ?? req.files;
   const kept = all.filter((f) => f.data.length <= RESULT_MAX_FILE_BYTES).slice(0, RESULT_MAX_FILES);
   post({ type: 'files', files: kept.map((f) => ({ name: f.name, data: f.data.slice() })), skipped: all.filter((f) => !kept.includes(f)).map((f) => f.name) });
