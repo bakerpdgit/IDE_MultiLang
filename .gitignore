@@ -1,0 +1,16 @@
+node_modules/
+dist/
+dist-embed/
+public/runtimes/pyodide/
+public/runtimes/dotnet/
+public/runtimes/tree-sitter/
+# clang and lld are 30 MB and 19 MB: copied from ../CppEditor or downloaded by scripts/copy-runtimes.mjs
+public/runtimes/wasm-clang/clang
+public/runtimes/wasm-clang/lld
+test-results/
+playwright-report/
+*.log
+# .NET build output (npm run build:runtime)
+runtime/**/bin/
+runtime/**/obj/
+*.Backup.tmp

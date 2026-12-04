@@ -1,0 +1,53 @@
+{
+  "name": "ide-multilang",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A lightweight multi-language browser IDE: Python, JavaScript, Java, C++, C# and VB.NET compiled and run client-side.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "predev": "node scripts/copy-runtimes.mjs",
+    "dev": "vite",
+    "prebuild": "node scripts/copy-runtimes.mjs",
+    "build": "tsc --noEmit && vite build && vite build --config vite.embed.config.ts && node scripts/pack-embed.mjs",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "build:runtime": "bash runtime/build-runtime.sh",
+    "build:runtime:win": "pwsh runtime/build-runtime.ps1",
+    "test:runtime": "dotnet run --project runtime/DotNetCoder.Runner.Tests -c Release"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "@types/node": "^26.6.11",
+    "fflate": "^0.8.3",
+    "jsdom": "^31.0.1",
+    "pyodide": "0.29.3",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-cpp": "^6.0.3",
+    "@codemirror/lang-java": "^6.0.2",
+    "@codemirror/lang-javascript": "^6.2.5",
+    "@codemirror/lang-python": "^6.2.1",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/legacy-modes": "^6.5.5",
+    "@codemirror/lint": "^6.9.8",
+    "@codemirror/search": "^6.7.3",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.2",
+    "@lezer/highlight": "^1.2.5",
+    "acorn": "^8.19.0",
+    "astring": "^1.9.0",
+    "codemirror": "^6.0.2",
+    "tree-sitter-java": "^0.23.5",
+    "web-tree-sitter": "^0.27.2"
+  }
+}

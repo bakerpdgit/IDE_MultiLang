@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Fast feedback: type errors and the pure-logic tests, no runtimes needed.
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Unit tests
+        run: npm test
+
+  # Every language through its real runtime, plus the embed bundle served from another origin.
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      # The runner image has a newer SDK too, which dotnet would otherwise pick (and build net11.0
+      # against workload packs that are not there).
+      - name: Use the .NET 10 SDK
+        run: dotnet new globaljson --force --sdk-version "$(dotnet --list-sdks | awk '/^10\./ { v = $1 } END { print v }')"
+      - name: Install the wasm-tools workload
+        run: dotnet workload install wasm-tools
+      - run: npm ci
+
+      # Runs the C#/VB compiler core on desktop .NET first, then publishes public/runtimes/dotnet.
+      - name: Build the .NET runtime bundle
+        run: npm run build:runtime
+
+      # Also downloads clang and lld from the CppEditor release (prebuild), and packs the embed zip,
+      # which e2e/embed.spec.ts serves.
+      - name: Build the site and the embed bundle
+        run: npm run build
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: End-to-end tests
+        run: npm run test:e2e
+
+      - name: Upload Playwright results on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-results
+          retention-days: 7
+          path: test-results

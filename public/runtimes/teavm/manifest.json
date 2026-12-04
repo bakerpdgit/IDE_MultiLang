@@ -1,0 +1,46 @@
+{
+  "source": "built from source",
+  "repository": "https://github.com/konsoletyper/teavm-javac",
+  "teavmJavac": {
+    "commit": "a7305418e2bdb2a03598845d55bac924bee6e558",
+    "committedAt": "2026-11-08T20:20:42+01:00",
+    "subject": "Bump TeaVM version to 0.17.0-dev-4, remove unnecessary patches, add missing compilation options",
+    "dirty": false
+  },
+  "teavmVersion": "0.17.0-SNAPSHOT",
+  "teavmCheckout": {
+    "commit": "677cf931fd1cef8c357b664cf8f62b485ffd119f",
+    "committedAt": "2026-11-10T20:17:42+01:00",
+    "subject": "wasm: implement ReferenceQueue.remove",
+    "dirty": false
+  },
+  "stagedAt": "2026-11-10T19:54:06.937Z",
+  "files": [
+    {
+      "name": "compiler.wasm",
+      "bytes": 4859819,
+      "sha256": "d0e0c23fbf73ad2dba8b5370bea6acc23b39449066f97de457d55bc48cac715a"
+    },
+    {
+      "name": "compiler.wasm-runtime.js",
+      "bytes": 17549,
+      "sha256": "82975b5e1ee8b97e563974b7906578892a12b1d6c9d7666b93e808884c7ecf91"
+    },
+    {
+      "name": "compile-classlib-teavm.bin",
+      "bytes": 211535,
+      "sha256": "1470ad39f1391ae7345e2a1e181752b6d7ae1b8fa03abd5a93a836c732ea42c2"
+    },
+    {
+      "name": "runtime-classlib-teavm.bin",
+      "bytes": 2407841,
+      "sha256": "bf9f87477968546a5f5bc35dcb2cf44dd52f30ca038c859802d305133e442aaa"
+    },
+    {
+      "name": "deobfuscator.wasm",
+      "bytes": 48583,
+      "sha256": "c471d927a3d049f1b3717d467d3ca1fc960e962c32d8ba75d99ccbb5e3761bf1",
+      "from": "teavm checkout"
+    }
+  ]
+}
