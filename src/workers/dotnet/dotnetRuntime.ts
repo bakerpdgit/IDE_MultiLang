@@ -35,6 +35,8 @@ export interface RunnerExports {
   ReferenceCount(): number
   Compile(language: string, sourcesJson: string): string
   Run(argsJson: string): string
+  /** Asks the next Compile for a traced program (0 = no trace). */
+  SetTrace(maxSteps: number): void
 }
 
 /**
@@ -49,7 +51,7 @@ export interface RunnerExports {
 export function resolveRunnerExports(exports: Record<string, unknown>): RunnerExports {
   const namespace = exports['DotNetCoder'] as Record<string, unknown> | undefined
   const runner = namespace?.['Exports'] as Partial<RunnerExports> | undefined
-  const missing = (['Initialize', 'AddReference', 'Compile', 'Run'] as const)
+  const missing = (['Initialize', 'AddReference', 'Compile', 'Run', 'SetTrace'] as const)
     .filter(name => typeof runner?.[name] !== 'function')
   if (!runner || missing.length > 0) {
     const found = Object.keys(exports).join(', ') || '(none)'

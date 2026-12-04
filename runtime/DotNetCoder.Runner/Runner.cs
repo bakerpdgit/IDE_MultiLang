@@ -39,6 +39,16 @@ public static class Runner
     private static JsTextWriter? _stderr;
     private static JsTextReader? _stdin;
 
+    // Tracing (see TraceRewriter): the step limit asked for (0 = off), whether the last compile
+    // carries a trace, and why not when it could not.
+    private static int _traceMax;
+    private static bool _traced;
+    private static bool _tracedVb;
+    private static string? _traceNote;
+
+    /// <summary>Asks the next <see cref="Compile"/> for a traced program (0 = no trace).</summary>
+    internal static void SetTrace(int maxSteps) => _traceMax = Math.Max(0, maxSteps);
+
     /// <summary>Redirects Console to the JavaScript bridge. Call once.</summary>
     internal static void Initialize()
     {
@@ -164,12 +174,60 @@ public static class Runner
             .Select(ToDiagnosticRecord)
             .ToArray();
 
+        _traced = false;
+        _traceNote = null;
         if (emitResult.Success)
         {
             _compiledAssembly = peStream.ToArray();
+            if (_traceMax > 0) CompileTraced(compilation, language == "vb");
         }
 
         return WriteResult(emitResult.Success, diagnostics);
+    }
+
+    /// <summary>
+    /// Compiles the program again with a trace added. The student's own compile has already
+    /// succeeded, so a failure here is the rewriter's: the program then runs without a trace.
+    /// </summary>
+    private static void CompileTraced(Compilation compilation, bool vb)
+    {
+        try
+        {
+            var traced = TraceRewriter.Instrument(compilation);
+            using var stream = new MemoryStream();
+            var result = traced.Emit(stream);
+            if (result.Success)
+            {
+                _compiledAssembly = stream.ToArray();
+                _traced = true;
+                _tracedVb = vb;
+                return;
+            }
+            var first = result.Diagnostics.FirstOrDefault(d => d.Severity == DiagnosticSeverity.Error);
+            _traceNote = "This program could not be traced, so it ran without a trace" + (first is null ? "." : $" ({first.Id}: {first.GetMessage()}).");
+        }
+        catch (Exception ex)
+        {
+            _traceNote = $"This program could not be traced, so it ran without a trace ({ex.Message}).";
+        }
+    }
+
+    /// <summary>How much the program has written, for a trace step: flushed first, so it is exact.</summary>
+    private static int OutChars()
+    {
+        _stdout?.Flush();
+        _stderr?.Flush();
+        return Host.OutChars();
+    }
+
+    private static bool IsTraceLimit(Exception? e)
+    {
+        for (; e is not null; e = e.InnerException)
+        {
+            if (e is TraceLimitException) return true;
+            if (e is AggregateException agg && agg.InnerExceptions.Any(IsTraceLimit)) return true;
+        }
+        return false;
     }
 
     /// <summary>
@@ -189,6 +247,8 @@ public static class Runner
         _stdin?.ResetStream();
         var exitCode = 0;
         string? error = null;
+        TraceRecorder? recorder = null;
+        var traceStopped = false;
 
         try
         {
@@ -197,6 +257,11 @@ public static class Runner
             // name. Long sessions therefore accumulate a little memory; a page
             // reload clears it.
             var assembly = AssemblyLoadContext.Default.LoadFromStream(new MemoryStream(_compiledAssembly));
+            if (_traced)
+            {
+                recorder = new TraceRecorder(_traceMax, _tracedVb, assembly, OutChars);
+                recorder.Install();
+            }
             var entryPoint = assembly.EntryPoint;
             if (entryPoint is null)
             {
@@ -217,23 +282,29 @@ public static class Runner
                 };
             }
         }
-        catch (TargetInvocationException ex) when (ex.InnerException is not null)
+        catch (Exception caught)
         {
-            error = Describe(ex.InnerException);
-            exitCode = 134;
-        }
-        catch (Exception ex)
-        {
-            error = Describe(ex);
-            exitCode = 134;
+            var ex = caught is TargetInvocationException { InnerException: { } inner } ? inner : caught;
+            if (recorder is not null && IsTraceLimit(ex))
+            {
+                // The trace was full: the program was stopped on purpose, not by an error.
+                traceStopped = true;
+            }
+            else
+            {
+                recorder?.Exception($"{ex.GetType().Name}: {ex.Message}");
+                error = Describe(ex);
+                exitCode = 134;
+            }
         }
         finally
         {
+            if (recorder is not null) TraceRecorder.Uninstall();
             _stdout?.Flush();
             _stderr?.Flush();
         }
 
-        return WriteRunResult(exitCode, error);
+        return WriteRunResult(exitCode, error, recorder?.ToJson(), _traceNote, traceStopped);
     }
 
     private static int RunTask(Task task)
@@ -405,7 +476,7 @@ global using global::System.Threading.Tasks;
         return Encoding.UTF8.GetString(buffer.ToArray());
     }
 
-    private static string WriteRunResult(int exitCode, string? error)
+    private static string WriteRunResult(int exitCode, string? error, string? trace = null, string? traceNote = null, bool traceStopped = false)
     {
         using var buffer = new MemoryStream();
         using (var writer = new Utf8JsonWriter(buffer))
@@ -413,6 +484,13 @@ global using global::System.Threading.Tasks;
             writer.WriteStartObject();
             writer.WriteNumber("exitCode", exitCode);
             if (error is null) writer.WriteNull("error"); else writer.WriteString("error", error);
+            if (trace is not null)
+            {
+                writer.WritePropertyName("trace");
+                writer.WriteRawValue(trace, skipInputValidation: true);
+            }
+            if (traceNote is not null) writer.WriteString("traceNote", traceNote);
+            if (traceStopped) writer.WriteBoolean("traceStopped", true);
             writer.WriteEndObject();
         }
         return Encoding.UTF8.GetString(buffer.ToArray());

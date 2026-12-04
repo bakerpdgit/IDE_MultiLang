@@ -36,8 +36,8 @@
         <p>Files last until the page is closed. Switch on <b>Keep</b> beside a file to keep it in this browser instead, so it is still there tomorrow.</p>
 
         <h2 id="trace">Trace</h2>
-        <p>For Python and JavaScript, switch on <b>Trace</b> before running. After the run the Trace tab lets you drag through every step the program took: the editor marks the line, the panel shows each function's variables (those that just changed are highlighted) and the lists, dictionaries and objects they refer to, with arrows where two names share one object. The output is shown as it stood at that step.</p>
-        <p>Tracing slows a program down and records at most 5,000 steps, so use it on small programs. Traces for the other languages are planned.</p>
+        <p>For Python, JavaScript, C# and Visual Basic, switch on <b>Trace</b> before running. After the run the Trace tab lets you drag through every step the program took: the editor marks the line, the panel shows each function's variables (those that just changed are highlighted) and the lists, dictionaries and objects they refer to, with arrows where two names share one object. The output is shown as it stood at that step.</p>
+        <p>Tracing slows a program down and records at most 5,000 steps, so use it on small programs. In C# and Visual Basic, async methods and iterators (and Visual Basic lambdas) run without being traced; the rest of the program is. Traces for Java and C++ are planned.</p>
 
         <h2 id="stop">Stop, time and output limits</h2>
         <p><b>Stop</b> (or <kbd>Shift</kbd>+<kbd>F5</kbd>) always works, even in an endless loop: the program's whole environment is thrown away and a fresh one is started, which takes a second or two. A program that prints more than 400,000 characters or 10,000 lines is stopped the same way, so a runaway loop cannot freeze the page.</p>

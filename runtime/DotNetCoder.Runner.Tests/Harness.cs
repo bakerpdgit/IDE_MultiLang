@@ -7,7 +7,7 @@ namespace DotNetCoder.Tests;
 /// only Roslyn and `dotnet run` gives immediate, readable output.
 /// Exit code 0 = all passed.
 /// </summary>
-internal static class Harness
+internal static partial class Harness
 {
     private static int _failures;
     private static int _passes;
@@ -137,6 +137,8 @@ internal static class Harness
 
         CaseCompileError("F# reports that it is not in this bundle", "fsharp",
             [("/Program.fs", "[<EntryPoint>]\nlet main _ = 0\n")], expectId: "DNC0001");
+
+        TraceCases();
 
         Report.WriteLine();
         Report.WriteLine(_failures == 0

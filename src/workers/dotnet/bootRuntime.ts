@@ -38,6 +38,8 @@ export interface BootCallbacks {
   writeStderr(text: string): void
   /** Blocking read. Returns null at end of input — and always, where it cannot block. */
   readLine(): string | null
+  /** Characters the run has written so far, for a trace step. */
+  outChars(): number
   onReferenceProgress(loaded: number, total: number): void
   /** Turn on the runtime's own verbose logging. */
   verbose: boolean
@@ -95,6 +97,7 @@ export async function bootDotnetRuntime(
     writeStdout: callbacks.writeStdout,
     writeStderr: callbacks.writeStderr,
     readLine: callbacks.readLine,
+    outChars: callbacks.outChars,
     // .NET reports progress as free text; it does not get to pick a UI phase.
     reportStatus: (name: string, detail: string) => {
       if (callbacks.verbose) console.log(`[dotnetcoder] runtime: ${name}${detail ? ' — ' + detail : ''}`)

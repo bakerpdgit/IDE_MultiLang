@@ -11,9 +11,17 @@ test('the page loads with no errors and the Help page offers the bundle', async 
   expect(errors).toEqual([]);
 });
 
-for (const [lang, code] of [
-  ['python', 'nums = [1, 2]\nalias = nums\nalias.append(3)\ntotal = sum(nums)\nprint(total)\n'],
-  ['javascript', 'const nums = [1, 2];\nconst alias = nums;\nalias.push(3);\nconst total = nums.reduce((a, b) => a + b, 0);\nconsole.log(total);\n'],
+// [language, program, the line its first step is on]
+for (const [lang, code, first] of [
+  ['python', 'nums = [1, 2]\nalias = nums\nalias.append(3)\ntotal = sum(nums)\nprint(total)\n', 1],
+  ['javascript', 'const nums = [1, 2];\nconst alias = nums;\nalias.push(3);\nconst total = nums.reduce((a, b) => a + b, 0);\nconsole.log(total);\n', 1],
+  ['csharp', 'var nums = new List<int> { 1, 2 };\nvar alias = nums;\nalias.Add(3);\nvar total = nums.Sum();\nConsole.WriteLine(total);\n', 1],
+  [
+    'vb',
+    'Module Program\n    Sub Main()\n        Dim nums As New List(Of Integer) From {1, 2}\n        Dim other = nums\n        other.Add(3)\n' +
+      '        Dim total = nums.Sum()\n        Console.WriteLine(total)\n    End Sub\nEnd Module\n',
+    3,
+  ],
 ] as const) {
   test(`${lang} trace: the slider moves the line and shows the variables`, async ({ page }) => {
     const errors = watchForErrors(page);
@@ -31,10 +39,10 @@ for (const [lang, code] of [
     await expect(page.locator('.mlide-trace-stack')).toContainText('total');
     await expect(page.locator('.mlide-trace-stack')).toContainText('6');
     await expect(page.locator('.mlide-heap-obj')).toHaveCount(1);
-    // Step 0 marks line 1 in the editor.
+    // Step 0 marks the first statement's line in the editor.
     await slider.fill('0');
     await expect(page.locator('.cm-traceline')).toHaveCount(1);
-    await expect(page.locator('.cm-line').first()).toHaveClass(/cm-traceline/);
+    await expect(page.locator('.cm-line').nth(first - 1)).toHaveClass(/cm-traceline/);
     expect(errors).toEqual([]);
   });
 }

@@ -31,6 +31,10 @@ public static partial class Exports
     [JSExport]
     internal static int ReferenceCount() => Runner.ReferenceCount();
 
+    /// <summary>Asks the next Compile for a traced program, recording at most this many steps (0 = off).</summary>
+    [JSExport]
+    internal static void SetTrace(int maxSteps) => Runner.SetTrace(maxSteps);
+
     /// <summary>Compiles the given sources; returns the diagnostics as JSON.</summary>
     [JSExport]
     internal static string Compile(string language, string sourcesJson) => Runner.Compile(language, sourcesJson);

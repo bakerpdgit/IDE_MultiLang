@@ -86,6 +86,15 @@ about any other file over the limit.
   ("Arg_IndexOutOfRangeException") instead of messages, including in a student's `e.Message`.
 - Webcil and trimming stay off (Roslyn reads the framework assemblies as references).
 - Files are mounted at `/`, the runtime's working directory, and cleared before each run.
+- **Trace** (`runtime/DotNetCoder.Runner/TraceRewriter.cs`, `TraceRecorder.cs`): after the student's
+  own compile succeeds, Roslyn rewrites the trees (a `Line` call before each statement with the
+  in-scope, definitely-assigned locals; `Enter`/`try…finally Leave` around each body; `return Ret(…)`)
+  and compiles again. A rewrite the compiler refuses runs the program untraced with a note, so keep
+  that fallback. The added `__MultiCoderTrace` class is source in the program and reaches the
+  recorder through `AppContext` data: `make-references.mjs` keeps the runner out of the references.
+  Async methods, iterators and VB lambdas are not traced (resumed from elsewhere, so Enter/Leave
+  would lie). Never enumerate a non-framework `IEnumerable` in a snapshot: it runs student code.
+  `npm run test:runtime` covers it (`TraceTests.cs`).
 - `runtime/build-runtime.sh` once died silently on Windows: a `[ … ] && …` as the last command of a
   `while` loop returned 1 under `pipefail`. Keep that `if … then … fi`.
 

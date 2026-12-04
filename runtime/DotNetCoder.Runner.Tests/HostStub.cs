@@ -14,6 +14,7 @@ internal static class Host
     internal static void WriteStdout(string text) => Out.Append(text);
     internal static void WriteStderr(string text) => Err.Append(text);
     internal static string? ReadLine() => Stdin.Count > 0 ? Stdin.Dequeue() : null;
+    internal static int OutChars() => Out.Length + Err.Length;
     internal static void ReportStatus(string phase, string detail) => Status.Add($"{phase}:{detail}");
 
     internal static void Reset()

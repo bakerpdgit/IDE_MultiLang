@@ -106,7 +106,7 @@ int main() {
     family: 'dotnet',
     indent: '    ',
     editor: () => StreamLanguage.define(csharp),
-    trace: false,
+    trace: true,
     starter: `using System;
 
 class Program
@@ -126,7 +126,7 @@ class Program
     family: 'dotnet',
     indent: '    ',
     editor: () => StreamLanguage.define(vb),
-    trace: false,
+    trace: true,
     starter: `Module Program
     Sub Main()
         Dim name As String = Console.ReadLine()

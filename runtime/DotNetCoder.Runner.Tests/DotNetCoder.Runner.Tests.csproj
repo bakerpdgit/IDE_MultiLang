@@ -30,8 +30,11 @@
   <ItemGroup>
     <Compile Include="HostStub.cs" />
     <Compile Include="Harness.cs" />
+    <Compile Include="TraceTests.cs" />
     <Compile Include="../DotNetCoder.Runner/ConsoleBridge.cs" Link="ConsoleBridge.cs" />
     <Compile Include="../DotNetCoder.Runner/Runner.cs" Link="Runner.cs" />
+    <Compile Include="../DotNetCoder.Runner/TraceRecorder.cs" Link="TraceRecorder.cs" />
+    <Compile Include="../DotNetCoder.Runner/TraceRewriter.cs" Link="TraceRewriter.cs" />
   </ItemGroup>
 
   <ItemGroup>

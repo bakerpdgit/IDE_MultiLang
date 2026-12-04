@@ -27,6 +27,10 @@ internal static partial class Host
     [JSImport("readLine", Module)]
     internal static partial string? ReadLine();
 
+    /// <summary>How many characters the run has written so far (stdout, stderr and echoed input).</summary>
+    [JSImport("outChars", Module)]
+    internal static partial int OutChars();
+
     [JSImport("reportStatus", Module)]
     internal static partial void ReportStatus(string phase, string detail);
 }
