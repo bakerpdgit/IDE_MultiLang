@@ -1,0 +1,16 @@
+# Cloudflare Pages. The runtimes can be loaded by an IDE embedded on another site, so they are
+# readable cross-origin. No cross-origin isolation is needed: input is given up front.
+/runtimes/*
+  Access-Control-Allow-Origin: *
+  Cross-Origin-Resource-Policy: cross-origin
+
+/runtimes/wasm-clang/memfs
+  Content-Type: application/wasm
+
+/embed/*
+  Access-Control-Allow-Origin: *
+  Cross-Origin-Resource-Policy: cross-origin
+
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+  Access-Control-Allow-Origin: *

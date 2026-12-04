@@ -1,0 +1,118 @@
+# CLAUDE.md
+
+MultiCoder: a lightweight browser IDE for Python, JavaScript, Java, C++, C# and VB.NET. Everything
+compiles and runs client-side, in one Web Worker per language family. It is both a standalone site and
+a drop-in bundle (`mountIDE`) meant to replace the editor on the Cuttle competition site.
+
+## Commands
+
+```
+npm run dev          # Vite on :3000 (predev copies runtimes into public/runtimes/)
+npm run build        # typecheck, site → dist/, embed → dist-embed/, then scripts/pack-embed.mjs
+npm test             # vitest (pure logic, injected-Java checks, JS trace instrumentation)
+npm run test:e2e     # Playwright against the dev server; embed.spec needs `npm run build` first
+npm run build:runtime        # rebuild public/runtimes/dotnet from runtime/ (needs .NET SDK + wasm-tools)
+npm run build:runtime:win    # the same in PowerShell
+npm run test:runtime         # the C#/VB compiler core on desktop .NET, fast
+```
+
+When driving the app in a browser, capture console errors and page errors, not just screenshots.
+Set editor text through `window.multicoder.setCode` (the site exposes the handle), never by typing:
+CodeMirror closes brackets as you type.
+
+## Layout
+
+- `src/ide/`: the embeddable component, no site code. `index.ts` (`mountIDE`, the `Ide` class and its
+  handle), `languages.ts` (registry and worker URLs), `runner/` (protocol and `RunnerHost`), `files.ts` and
+  `filesPanel.ts` (data files), `storage.ts` (IndexedDB), `trace/` (format, JS instrumenter, viewer),
+  `editor.ts` (CodeMirror 6), `ide.css` (everything scoped under `.mlide`).
+- `src/workers/`: one module worker per family: `python`, `js`, `java`, `dotnet` (C# and VB), `cpp`.
+  `common.ts` has the shared `Output` (batched, capped) and `InputQueue`.
+- `src/site/`: the standalone site's header, theme, and the Help page (`help.html` is static HTML).
+- `runtime/`: the C# runner for .NET (Roslyn host), ported from dotnetcoder.
+- `functions/runtimes/wasm-clang/[name].ts`: Cloudflare Pages Function serving clang and lld.
+
+## Runtimes: where each comes from
+
+| Folder under `public/runtimes/` | In git? | Produced by |
+|---|---|---|
+| `pyodide/` | no | `scripts/copy-runtimes.mjs`, from the pinned `pyodide` npm package |
+| `teavm/` | yes (~7 MB) | copied from jcoder, which builds it from source (strict mode, fixes javac's annotations) |
+| `dotnet/` | no (~50 MB) | `npm run build:runtime` |
+| `wasm-clang/` | yes, except `clang` and `lld` | memfs and sysroot from CppEditor; clang/lld by `copy-runtimes.mjs` (from `../CppEditor/toolchain` or the CppEditor GitHub release) |
+
+`clang` (30 MB) and `lld` (19 MB) exceed Cloudflare Pages' 25 MiB per-file limit, so `pack-embed.mjs`
+deletes them from `dist/` and the Pages Function streams them from the release. `pack-embed.mjs` warns
+about any other file over the limit.
+
+## Design rules
+
+- **No cross-origin isolation, no SharedArrayBuffer.** All input comes from the Test Input box up
+  front; nothing ever blocks waiting for the user. Don't add COOP/COEP: the embed has to work on sites
+  that cannot send them.
+- **Stop is `worker.terminate()`**, then a fresh worker is prewarmed. It must work in an endless loop,
+  so never make a runtime run on the page's thread.
+- **Output is capped** (`OUTPUT_MAX_CHARS` / `OUTPUT_MAX_LINES`): `Output.write` posts `limit` and
+  throws `OutputLimitError`, and the host terminates the worker. Python's stream sink swallows that
+  error, because Pyodide logs anything a stream handler throws.
+- **No native dialogs** (`alert`/`confirm`/`prompt`): use `dialog.ts`.
+- Theme comes from CSS variables under `.mlide[data-theme]`; check new colours in both themes.
+- TypeScript is strict with `noUnusedLocals`/`noUnusedParameters`; the build fails on type errors.
+
+## Things that will bite you
+
+### Python
+- Pyodide's JSPI is deleted before loading: terminating a worker mid-JSPI call can kill the tab.
+- Files are mounted in `/work` and the run chdirs there; never walk `/` (it holds Pyodide's stdlib).
+  `gc.collect()` runs before collecting files, so files a program never closed are flushed.
+
+### JavaScript
+- Every JS run gets a fresh worker (`singleUse`), because a program can leave timers and listeners.
+- Error positions are reported by line only: column numbers through `eval` are not reliable.
+
+### Java (from jcoder; see its CLAUDE.md for the long version)
+- A fresh compiler session per run: a compiler that has generated WebAssembly overflows its stack on
+  the next compile.
+- The injected Java (`javaSupport.ts`, `javaFileSystem.ts`) is TypeScript template literals: a Java
+  `"\n"` must be written `"\\n"`. `javaSupport.test.ts` checks every literal closes on its own line.
+- `BufferedReader(new InputStreamReader(System.in))` works through an injected `InputStreamReader`
+  that reads console lines over the same channel as the injected `Scanner`. `PrintWriter` is injected
+  too (it wraps `System.out` and file writers, `printf`, try-with-resources).
+
+### .NET
+- The worker defines `importScripts` and `dotnetSidecar` before dotnet.js loads, or the runtime
+  misclassifies the module worker and hangs (`dotnet/workerEnvironment.ts`).
+- `UseSystemResourceKeys` is **false** in the csproj: the WASM default prints resource keys
+  ("Arg_IndexOutOfRangeException") instead of messages, including in a student's `e.Message`.
+- Webcil and trimming stay off (Roslyn reads the framework assemblies as references).
+- Files are mounted at `/`, the runtime's working directory, and cleared before each run.
+- `runtime/build-runtime.sh` once died silently on Windows: a `[ … ] && …` as the last command of a
+  `while` loop returned 1 under `pipefail`. Keep that `if … then … fi`.
+
+### C++ (Clang 8 via binji's wasm-clang, `cpp/wasmClang.ts`)
+- **memfs's `fd_read` ignores the file size**: it always fills the buffer from whatever memory follows
+  the file and never reports end of file. `App.fileCalls` wraps `path_open`/`fd_read`/`fd_pread`/
+  `fd_seek`/`fd_write`/`fd_close` to track each file's position and clamp reads. Do not remove it.
+- **memfs traps on the append flag**: `path_open` strips it and `fd_write` seeks to the end first,
+  borrowing the first iovec's 8 bytes for fd_seek's result.
+- The sysroot is **wasi_unstable**: whence is CUR=0, END=1, SET=2 (preview1 later reordered them).
+- Each run gets a fresh MemFS (sysroot re-untarred from memory) so no file leaks between runs; clang
+  and lld modules are compiled once per worker.
+- No C++ exceptions (`-cc1` defaults to none; enabling them needs a sysroot built with EH).
+  `clock_time_get` is implemented so `time(0)` and `<chrono>` work.
+
+### Embed bundle
+- Both Vite configs use `base: './'`, so worker URLs resolve relative to the module
+  (`new URL('assets/…', import.meta.url)`). The embed build defines `__MC_EMBED__`, which makes the
+  default `runtimeBaseUrl` the site the bundle was loaded from (`<site>/embed/multicoder.js` → `<site>/`).
+- A cross-origin embed starts workers from a `blob:` that imports the real script (`startWorker.ts`),
+  so every runtime file needs `Access-Control-Allow-Origin` (`public/_headers`).
+- `e2e/embed.spec.ts` serves `dist/` as a second origin through `page.route` and mounts the bundle
+  from a third.
+
+### Tests
+- After a traced run the output pane shows the output as at the trace step on screen (step 0), so e2e
+  waits on the status bar (`runAndWait`), not on the output text.
+- Writing `.ts` files through a Bash heredoc has turned `\\n` into `\n` before; use the editor tools.
+- On Windows, Python's default file encoding is cp1252: pass `encoding='utf-8'` in any script that
+  edits these files.

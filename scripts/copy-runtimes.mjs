@@ -1,0 +1,43 @@
+// Copies runtime files that come from npm packages into public/runtimes/ (gitignored), so the dev
+// server, the site build and the embed bundle all serve them from the same place, never a CDN.
+import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const root = join(import.meta.dirname, '..');
+const PYODIDE_FILES = ['pyodide.mjs', 'pyodide.asm.js', 'pyodide.asm.wasm', 'python_stdlib.zip', 'pyodide-lock.json'];
+const src = join(root, 'node_modules', 'pyodide');
+const version = JSON.parse(readFileSync(join(src, 'package.json'), 'utf8')).version;
+const dest = join(root, 'public', 'runtimes', 'pyodide');
+mkdirSync(dest, { recursive: true });
+let copied = 0;
+for (const f of PYODIDE_FILES) {
+  const from = join(src, f);
+  const to = join(dest, f);
+  if (existsSync(to) && statSync(to).size === statSync(from).size && statSync(to).mtimeMs >= statSync(from).mtimeMs) continue;
+  copyFileSync(from, to);
+  copied++;
+}
+console.log(`runtimes: pyodide ${version} (${copied} file(s) copied)`);
+
+// clang and lld for C++: too big for git and for Cloudflare Pages (see functions/runtimes/wasm-clang).
+// Taken from a CppEditor checkout beside this one if there is one, else from its GitHub release.
+const clangDir = join(root, 'public', 'runtimes', 'wasm-clang');
+const RELEASE = 'https://github.com/bakerpdgit/CppEditor/releases/download/Toolchain-v1';
+for (const name of ['clang', 'lld']) {
+  const to = join(clangDir, name);
+  if (existsSync(to)) continue;
+  const sibling = join(root, '..', 'CppEditor', 'toolchain', name);
+  if (existsSync(sibling)) {
+    copyFileSync(sibling, to);
+    console.log(`runtimes: ${name} copied from ../CppEditor`);
+    continue;
+  }
+  try {
+    const r = await fetch(`${RELEASE}/${name}`);
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    writeFileSync(to, new Uint8Array(await r.arrayBuffer()));
+    console.log(`runtimes: ${name} downloaded`);
+  } catch (e) {
+    console.warn(`runtimes: could not get ${name} (${e.message}); C++ will not run locally`);
+  }
+}

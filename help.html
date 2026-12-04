@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>MultiCoder help and embedding guide</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <script type="module" src="/src/site/help.ts"></script>
+  </head>
+  <body>
+    <div class="help-scroll">
+      <main class="help">
+        <h1>Help</h1>
+        <p class="help-muted">MultiCoder runs Python, JavaScript, Java, C++, C# and Visual Basic entirely in your browser. Nothing you write is sent anywhere.</p>
+        <ul class="help-toc">
+          <li><a href="#running">Running a program</a></li>
+          <li><a href="#input">Test input</a></li>
+          <li><a href="#files">Data files</a></li>
+          <li><a href="#trace">Trace</a></li>
+          <li><a href="#stop">Stop, time and output limits</a></li>
+          <li><a href="#saving">What is saved</a></li>
+          <li><a href="#languages">Notes for each language</a></li>
+          <li><a href="#embedding">Embedding the editor in another site</a></li>
+        </ul>
+
+        <h2 id="running">Running a program</h2>
+        <p>Choose a language, write the program and press <b>Run</b> (or <kbd>Ctrl</kbd>+<kbd>Enter</kbd>, or <kbd>F5</kbd>). The first run of each language loads its compiler or interpreter, which takes a few seconds; later runs are quick. Compile errors are listed in the output and underlined in the editor.</p>
+
+        <h2 id="input">Test input</h2>
+        <p>A program never stops to ask for input. Everything it reads comes from the <b>Test Input</b> box, a line at a time, exactly as if the box were typed in before the program started. When the box runs out the program sees the end of input (Python raises <code>EOFError</code>; Java's <code>Scanner</code> throws <code>NoSuchElementException</code>; C++'s <code>cin</code> fails; C#'s <code>Console.ReadLine()</code> returns <code>null</code>).</p>
+        <p><b>Echo input</b>, above the output, shows each line in the output as the program reads it, so the output reads like a session typed at a console. Turn it off to see only what the program printed.</p>
+
+        <h2 id="files">Data files</h2>
+        <p>Switch on <b>Data files</b> to give the program files to read. <b>+ New</b> makes a text file, <b>Upload</b> (or dragging files onto the panel) adds files from your computer, and clicking a text file opens it for editing. Programs open them by name, for example <code>data.txt</code>.</p>
+        <p>Files the program writes appear in the panel after the run, marked <i>new</i> or <i>changed</i>, and are given to the next run as they now are, so a program can add to a file run after run. Select files with their boxes to delete several at once, or download one with ⤓.</p>
+        <p>Files last until the page is closed. Switch on <b>Keep</b> beside a file to keep it in this browser instead, so it is still there tomorrow.</p>
+
+        <h2 id="trace">Trace</h2>
+        <p>For Python and JavaScript, switch on <b>Trace</b> before running. After the run the Trace tab lets you drag through every step the program took: the editor marks the line, the panel shows each function's variables (those that just changed are highlighted) and the lists, dictionaries and objects they refer to, with arrows where two names share one object. The output is shown as it stood at that step.</p>
+        <p>Tracing slows a program down and records at most 5,000 steps, so use it on small programs. Traces for the other languages are planned.</p>
+
+        <h2 id="stop">Stop, time and output limits</h2>
+        <p><b>Stop</b> (or <kbd>Shift</kbd>+<kbd>F5</kbd>) always works, even in an endless loop: the program's whole environment is thrown away and a fresh one is started, which takes a second or two. A program that prints more than 400,000 characters or 10,000 lines is stopped the same way, so a runaway loop cannot freeze the page.</p>
+
+        <h2 id="saving">What is saved</h2>
+        <p>Your code for each language, the test input, the language last used and any files marked <b>Keep</b> are saved in this browser (not on any server) every time you run and as you type. They survive reloading the page and closing the browser, but not clearing the site's data.</p>
+
+        <h2 id="languages">Notes for each language</h2>
+        <table>
+          <thead><tr><th>Language</th><th>Engine</th><th>Reading input</th><th>Good to know</th></tr></thead>
+          <tbody>
+            <tr><td>Python 3.13</td><td>Pyodide (CPython compiled to WebAssembly)</td><td><code>input()</code>, <code>sys.stdin</code></td><td>The standard library only: no packages to install.</td></tr>
+            <tr><td>JavaScript</td><td>Your browser's own engine, with Node.js-style <code>require</code></td><td><code>require('fs').readFileSync(0, 'utf8')</code>, <code>readline</code>, or <code>input()</code></td><td><code>fs</code>, <code>readline</code>, <code>path</code>, <code>os</code>, <code>util</code> and <code>process</code> work as in Node; there are no npm packages.</td></tr>
+            <tr><td>Java 21</td><td>OpenJDK's <code>javac</code> and TeaVM, both WebAssembly</td><td><code>Scanner</code>, <code>BufferedReader(new InputStreamReader(System.in))</code></td><td>The file is named after the public class. <code>File</code>, <code>Files</code>, <code>FileReader</code>, <code>FileWriter</code> and <code>PrintWriter</code> work on the data files. Needs a recent browser (Chrome 119+, Firefox 120+, Safari 18.2+). <code>new int[-1]</code> stops the program rather than throwing an exception that can be caught.</td></tr>
+            <tr><td>C++17</td><td>Clang 8 and lld, compiled to WebAssembly</td><td><code>cin</code>, <code>getline</code>, <code>scanf</code></td><td>Exceptions (<code>throw</code>, <code>try</code>) are not available. <code>fstream</code> and <code>fopen</code> work on the data files.</td></tr>
+            <tr><td>C#</td><td>Roslyn and the .NET runtime, compiled to WebAssembly</td><td><code>Console.ReadLine()</code></td><td>Top-level statements or a <code>Main</code> method. <code>File.ReadAllText</code> and friends work on the data files. The first run takes longest (about 30 MB to load).</td></tr>
+            <tr><td>Visual Basic</td><td>As C#</td><td><code>Console.ReadLine()</code></td><td>A <code>Module</code> with <code>Sub Main</code>.</td></tr>
+          </tbody>
+        </table>
+
+        <h2 id="embedding">Embedding the editor in another site</h2>
+        <p>The editor on this site is one ES module, <code>multicoder.js</code>, with a stylesheet and a worker script per language family. Another site can drop it into any element. Nothing needs installing on that site's server: no build step, and no special response headers (it does not need cross-origin isolation).</p>
+        <p><a class="help-download" href="./downloads/multicoder-embed.zip" download>Download the embed bundle (.zip)</a></p>
+        <p>The bundle holds <code>multicoder.js</code>, <code>multicoder.css</code>, an <code>assets/</code> folder of worker scripts (keep it beside <code>multicoder.js</code>), an example page and the licence notices. The language runtimes themselves (about 130 MB, each loaded only when its language is first used) are not in the zip: the editor loads them from this site, or from your own copy.</p>
+
+        <h3>Quickest: load it from this site</h3>
+        <pre><code>&lt;link rel="stylesheet" href="<span data-site></span>embed/multicoder.css"&gt;
+&lt;div id="ide" style="height: 640px"&gt;&lt;/div&gt;
+&lt;script type="module"&gt;
+  import { mountIDE } from '<span data-site></span>embed/multicoder.js';
+  const ide = mountIDE(document.getElementById('ide'), {
+    problemId: 'two-sum',          // work is saved per problem
+    languages: ['python', 'java', 'cpp', 'csharp'],
+    input: '3 4\n',
+    onRunComplete: (r) =&gt; console.log(r.exitCode, r.output),
+  });
+&lt;/script&gt;</code></pre>
+        <p>Loaded this way the runtimes come from the same site automatically.</p>
+
+        <h3>Hosting the bundle yourself</h3>
+        <p>Unzip it anywhere on your site and import <code>multicoder.js</code> from there, passing <code>runtimeBaseUrl: '<span data-site></span>'</code> so the runtimes still come from this site. To host the runtimes too, copy this site's <code>runtimes/</code> folder (built by this project's <code>npm run build</code>) and point <code>runtimeBaseUrl</code> at the folder that contains it.</p>
+
+        <h3>Options</h3>
+        <table>
+          <thead><tr><th>Option</th><th>Meaning</th></tr></thead>
+          <tbody>
+            <tr><td><code>problemId</code></td><td>Name under which code, input and kept files are saved in the browser. Default <code>"solo"</code>.</td></tr>
+            <tr><td><code>languages</code></td><td>Which languages to offer, from <code>python</code>, <code>javascript</code>, <code>java</code>, <code>cpp</code>, <code>csharp</code>, <code>vb</code>. Default: all.</td></tr>
+            <tr><td><code>language</code></td><td>The language to start in. Default: the last one used, else the first offered.</td></tr>
+            <tr><td><code>starterCode</code></td><td>Code per language, e.g. <code>{ python: '…' }</code>, used when nothing is saved yet.</td></tr>
+            <tr><td><code>input</code></td><td>The Test Input to start with.</td></tr>
+            <tr><td><code>runtimeBaseUrl</code></td><td>The address of the folder holding <code>runtimes/</code>.</td></tr>
+            <tr><td><code>timeLimitMs</code></td><td>Stop a run after this many milliseconds. Default 0 (never).</td></tr>
+            <tr><td><code>theme</code></td><td><code>'light'</code>, <code>'dark'</code> or <code>'auto'</code> (follow the system).</td></tr>
+            <tr><td><code>persist</code></td><td><code>false</code> to save nothing in the browser.</td></tr>
+            <tr><td><code>features</code></td><td><code>{ files: false, trace: false }</code> hides the Data files panel or the Trace switch.</td></tr>
+            <tr><td><code>onChange</code></td><td>Called with <code>{ language, code }</code> as the code changes.</td></tr>
+            <tr><td><code>onRunComplete</code></td><td>Called with <code>{ language, exitCode, output, ms, ended }</code> after every run; <code>ended</code> is <code>'stopped'</code>, <code>'timeout'</code>, <code>'limit'</code> or <code>'crashed'</code> when the program did not end by itself.</td></tr>
+          </tbody>
+        </table>
+
+        <h3>What <code>mountIDE</code> returns</h3>
+        <table>
+          <thead><tr><th>Method</th><th>Does</th></tr></thead>
+          <tbody>
+            <tr><td><code>getCode()</code>, <code>setCode(code)</code></td><td>Read or replace the code.</td></tr>
+            <tr><td><code>getLanguage()</code>, <code>setLanguage(id)</code></td><td>Read or switch the language; <code>setLanguage</code> resolves once that language's code is in the editor.</td></tr>
+            <tr><td><code>getInput()</code>, <code>setInput(text)</code></td><td>Read or replace the Test Input.</td></tr>
+            <tr><td><code>run()</code></td><td>Run, as the button does; resolves with the same result <code>onRunComplete</code> receives.</td></tr>
+            <tr><td><code>stop()</code></td><td>Stop the run and reset the environment.</td></tr>
+            <tr><td><code>getOutput()</code></td><td>The output text of the last run.</td></tr>
+            <tr><td><code>getFiles()</code>, <code>setFile(name, content, keep?)</code>, <code>deleteFiles(names?)</code></td><td>Read, add or replace, and delete data files (all of them when no names are given).</td></tr>
+            <tr><td><code>setTheme(theme)</code></td><td>Change the theme.</td></tr>
+            <tr><td><code>destroy()</code></td><td>Remove the editor and end its workers.</td></tr>
+          </tbody>
+        </table>
+
+        <h3>Content-Security-Policy</h3>
+        <p>If the host page sends a Content-Security-Policy, it has to allow what the editor does: <code>script-src 'unsafe-eval' 'wasm-unsafe-eval'</code> (JavaScript programs run through <code>eval</code>; every other language is WebAssembly), <code>worker-src blob:</code> plus the address the bundle is loaded from, and <code>connect-src</code> for the runtime site. Programs run in workers, never in the page itself.</p>
+
+        <h3>Licences</h3>
+        <p>MultiCoder bundles and loads other people's compilers and runtimes: CPython and Pyodide, OpenJDK's javac and TeaVM, Roslyn and .NET, and LLVM. Each keeps its own licence; the bundle's <code>THIRD-PARTY-NOTICES.md</code> lists them, and must travel with any copy.</p>
+      </main>
+    </div>
+  </body>
+</html>

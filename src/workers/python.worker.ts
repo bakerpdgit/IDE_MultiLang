@@ -1,0 +1,367 @@
+/**
+ * Python: Pyodide (CPython in WebAssembly), self-hosted under <base>runtimes/pyodide/, standard
+ * library only. One Pyodide per worker, reused across runs and made to look fresh each time;
+ * Stop terminates the worker and the page starts another.
+ *
+ * input() and sys.stdin read the Test Input. The program runs as main.py in /work, where the
+ * data files are written before the run and read back after it (even when it fails).
+ */
+import type { PyodideAPI } from 'pyodide';
+import type { RunRequest } from '../ide/runner/protocol';
+import { TRACE_MAX_STEPS, type TraceData } from '../ide/trace/format';
+import { InputQueue, Output, OutputLimitError, onMessages, post } from './common';
+import { collectFiles, mountFiles, type EmFS } from './emfs';
+
+const WORK = '/work';
+const out = new Output();
+let input = new InputQueue('');
+let echo = false;
+let pyodide: Promise<PyodideAPI> | null = null;
+let base = '';
+
+function emFs(py: PyodideAPI): EmFS {
+  const FS = py.FS as unknown as EmFS & { isDir(mode: number): boolean };
+  return FS;
+}
+
+function decoderSink(kind: 'out' | 'err') {
+  const dec = new TextDecoder();
+  return {
+    write: (b: Uint8Array) => {
+      try {
+        out.write(kind, dec.decode(b, { stream: true }));
+      } catch (e) {
+        // Past the output cap the page is already terminating this worker; an error thrown out of
+        // here would only be logged by Pyodide as a stream failure.
+        if (!(e instanceof OutputLimitError)) throw e;
+      }
+      return b.length;
+    },
+    isatty: true,
+  };
+}
+
+function load(): Promise<PyodideAPI> {
+  pyodide ??= (async () => {
+    post({ type: 'status', text: 'Loading Python…' });
+    // No JSPI: the program is synchronous, and terminating a worker inside a JSPI call can take
+    // the whole tab down in Chromium (seen in miniboard).
+    const wasm = WebAssembly as unknown as Record<string, unknown>;
+    for (const name of ['Suspending', 'Suspender', 'promising']) Reflect.deleteProperty(wasm, name);
+    const indexURL = `${base}runtimes/pyodide/`;
+    const { loadPyodide } = (await import(/* @vite-ignore */ `${indexURL}pyodide.mjs`)) as typeof import('pyodide');
+    const py = await loadPyodide({ indexURL, packages: [], env: { HOME: WORK } });
+    py.setStdout(decoderSink('out'));
+    py.setStderr(decoderSink('err'));
+    // sys.stdin hands out one line per read, as a terminal would, so input() and
+    // sys.stdin.readline() can be mixed with sys.stdin.read().
+    py.setStdin({ stdin: () => input.chunk(1 << 20) || null, isatty: false });
+    py.registerJsModule('_ide', {
+      echo: (s: string) => {
+        if (echo) out.write('echo', s);
+      },
+      out_chars: () => out.chars,
+      flush: () => out.flush(),
+    });
+    py.FS.mkdirTree(WORK);
+    py.runPython(SETUP);
+    return py;
+  })();
+  return pyodide;
+}
+
+onMessages(async (m) => {
+  if (m.type === 'init') {
+    base = m.base;
+    try {
+      await load();
+      post({ type: 'ready' });
+    } catch (e) {
+      post({ type: 'fatal', error: `Python could not be loaded: ${String(e)}` });
+    }
+    return;
+  }
+  if (m.type === 'run') await run(m.id, m);
+});
+
+async function run(id: number, req: RunRequest): Promise<void> {
+  let py: PyodideAPI;
+  try {
+    py = await load();
+  } catch (e) {
+    post({ type: 'fatal', error: `Python could not be loaded: ${String(e)}` });
+    return;
+  }
+  out.reset();
+  input = new InputQueue(req.input);
+  echo = req.echo;
+  const fs = emFs(py);
+  let exitCode = 1;
+  let error: string | undefined;
+  try {
+    py.runPython(RESET);
+    mountFiles(fs, WORK, req.files);
+    py.runPython(`import os; os.chdir(${JSON.stringify(WORK)})`);
+    post({ type: 'status', text: 'Running…' });
+    const runFn = py.globals.get('_ide_run') as (code: string, trace: boolean, max: number) => string;
+    const result = JSON.parse(runFn(req.code, req.trace, TRACE_MAX_STEPS)) as {
+      exit: number;
+      diag?: { line: number; col?: number; message: string };
+      trace?: TraceData;
+    };
+    exitCode = result.exit;
+    if (result.diag) post({ type: 'diagnostics', items: [{ ...result.diag, severity: 'error' }] });
+    if (result.trace) post({ type: 'trace', trace: result.trace });
+  } catch (e) {
+    if (!(e instanceof OutputLimitError) && !String(e).includes('Output limit reached')) error = String(e);
+  } finally {
+    try {
+      out.flush();
+    } catch {
+      /* capped */
+    }
+    try {
+      py.runPython('_ide_after()');
+      const { files, skipped } = collectFiles(fs, WORK, (rel) => rel === '__pycache__');
+      post({ type: 'files', files, skipped }, files.map((f) => f.data.buffer as ArrayBuffer));
+    } catch (e) {
+      post({ type: 'info', s: `[Could not read the files back: ${String(e)}]\n` });
+    }
+  }
+  post({ type: 'done', id, exitCode, error });
+}
+
+const RESET = String.raw`
+import sys as _r_sys, importlib as _r_il
+_r_sys.settrace(None)
+_r_sys.dont_write_bytecode = True
+for _r_name, _r_mod in list(_r_sys.modules.items()):
+    _r_file = getattr(_r_mod, '__file__', None)
+    if isinstance(_r_file, str) and not _r_file.startswith('/lib/'):
+        _r_sys.modules.pop(_r_name, None)
+_r_il.invalidate_caches()
+_r_sys.argv = ['main.py']
+if '/work' not in _r_sys.path:
+    _r_sys.path.insert(0, '/work')
+del _r_sys, _r_il
+`;
+
+/**
+ * Defined once per Pyodide. `_ide_run` compiles and runs the program in a fresh namespace and
+ * returns JSON: the exit code, a diagnostic for the line that failed, and the trace if asked for.
+ */
+const SETUP = String.raw`
+import sys, builtins, traceback, json, gc, types, io
+import _ide
+
+class _TraceLimit(BaseException):
+    pass
+
+_ide_ns = None
+
+def _ide_input(prompt=""):
+    sys.stdout.write(str(prompt))
+    sys.stdout.flush()
+    line = sys.stdin.readline()
+    if not line:
+        raise EOFError("EOF when reading a line (there are no more lines in the Test Input)")
+    if line.endswith("\n"):
+        line = line[:-1]
+    _ide.echo(line + "\n")
+    return line
+
+builtins.input = _ide_input
+
+_SCALARS = (type(None), bool, int, float, complex, str, bytes)
+_MAX_ITEMS = 60
+_MAX_OBJECTS = 400
+_MAX_STR = 200
+
+def _short(text):
+    return text if len(text) <= _MAX_STR else text[:_MAX_STR - 1] + "…"
+
+class _Snap:
+    def __init__(self):
+        self.heap = {}
+        self.ids = {}
+    def ref(self, v):
+        t = type(v)
+        if t in _SCALARS:
+            try:
+                return {"k": "p", "t": t.__name__, "v": _short(repr(v))}
+            except Exception:
+                return {"k": "p", "t": t.__name__, "v": "?"}
+        if isinstance(v, (types.FunctionType, types.BuiltinFunctionType, types.MethodType)):
+            return {"k": "p", "t": "function", "v": "function " + getattr(v, "__name__", "?")}
+        if isinstance(v, type):
+            return {"k": "p", "t": "class", "v": "class " + v.__name__}
+        if isinstance(v, types.ModuleType):
+            return {"k": "p", "t": "module", "v": "module " + v.__name__}
+        key = id(v)
+        if key in self.ids:
+            return {"k": "r", "id": self.ids[key]}
+        if len(self.ids) >= _MAX_OBJECTS:
+            return {"k": "p", "t": t.__name__, "v": "…"}
+        n = len(self.ids) + 1
+        self.ids[key] = n
+        obj = {"t": t.__name__}
+        self.heap[n] = obj
+        try:
+            if isinstance(v, (list, tuple)):
+                obj["items"] = [self.ref(x) for x in v[:_MAX_ITEMS]]
+                if len(v) > _MAX_ITEMS: obj["more"] = len(v) - _MAX_ITEMS
+            elif isinstance(v, (set, frozenset)):
+                items = list(v)
+                try:
+                    items.sort()
+                except Exception:
+                    pass
+                obj["items"] = [self.ref(x) for x in items[:_MAX_ITEMS]]
+                if len(items) > _MAX_ITEMS: obj["more"] = len(items) - _MAX_ITEMS
+            elif isinstance(v, dict):
+                pairs = list(v.items())
+                obj["entries"] = [[self.ref(a), self.ref(b)] for a, b in pairs[:_MAX_ITEMS]]
+                if len(pairs) > _MAX_ITEMS: obj["more"] = len(pairs) - _MAX_ITEMS
+            elif isinstance(getattr(v, "__dict__", None), dict) and not isinstance(v, io.IOBase):
+                attrs = [(k, x) for k, x in vars(v).items() if not k.startswith("__")]
+                obj["attrs"] = [[k, self.ref(x)] for k, x in attrs[:_MAX_ITEMS]]
+                if len(attrs) > _MAX_ITEMS: obj["more"] = len(attrs) - _MAX_ITEMS
+            else:
+                obj["items"] = [{"k": "p", "t": t.__name__, "v": _short(repr(v))}]
+        except Exception:
+            obj["items"] = [{"k": "p", "t": t.__name__, "v": "?"}]
+        return {"k": "r", "id": n}
+
+def _frame_vars(snap, mapping):
+    out = []
+    for name, value in list(mapping.items()):
+        if name.startswith("__") or isinstance(value, types.ModuleType):
+            continue
+        out.append([name, snap.ref(value)])
+    return out
+
+class _Recorder:
+    def __init__(self, max_steps):
+        self.steps = []
+        self.max = max_steps
+        self.truncated = False
+    def tracer(self, frame, event, arg):
+        if frame.f_code.co_filename != "main.py":
+            return None
+        if event == "call" and frame.f_code.co_name == "<module>":
+            return self.tracer
+        if event in ("call", "line", "return", "exception"):
+            self.record(frame, event, arg)
+        return self.tracer
+    def record(self, frame, event, arg):
+        if len(self.steps) >= self.max:
+            self.truncated = True
+            sys.settrace(None)
+            raise _TraceLimit()
+        try:
+            sys.stdout.flush()
+        except Exception:
+            pass
+        chain = []
+        f = frame
+        while f is not None:
+            if f.f_code.co_filename == "main.py":
+                chain.append(f)
+            f = f.f_back
+        chain.reverse()
+        snap = _Snap()
+        frames = []
+        for f in chain:
+            if f.f_code.co_name == "<module>":
+                frames.append({"func": "Global", "vars": _frame_vars(snap, f.f_globals)})
+            else:
+                frames.append({"func": f.f_code.co_qualname if hasattr(f.f_code, "co_qualname") else f.f_code.co_name, "vars": _frame_vars(snap, f.f_locals)})
+        if not frames or frames[0]["func"] != "Global":
+            frames.insert(0, {"func": "Global", "vars": _frame_vars(snap, _ide_ns)})
+        step = {"line": frame.f_lineno, "event": event, "frames": frames, "heap": snap.heap, "out": _ide.out_chars()}
+        if event == "return":
+            step["note"] = "returns " + _short(repr(arg)) if frame.f_code.co_name != "<module>" else "end"
+        elif event == "exception":
+            step["note"] = arg[0].__name__ + ": " + _short(str(arg[1]))
+        self.steps.append(step)
+
+def _user_tb(tb):
+    while tb is not None and tb.tb_frame.f_code.co_filename != "main.py":
+        tb = tb.tb_next
+    return tb
+
+def _last_line(tb):
+    line = None
+    while tb is not None:
+        if tb.tb_frame.f_code.co_filename == "main.py":
+            line = tb.tb_lineno
+        tb = tb.tb_next
+    return line
+
+def _ide_run(code, trace, max_steps):
+    global _ide_ns
+    _ide_ns = {"__name__": "__main__", "__builtins__": builtins, "__file__": "main.py"}
+    result = {"exit": 0}
+    # Tracebacks quote the line that failed: tell linecache what main.py says.
+    import linecache
+    linecache.cache["main.py"] = (len(code), None, code.splitlines(True), "main.py")
+    try:
+        compiled = compile(code, "main.py", "exec")
+    except SyntaxError as e:
+        traceback.print_exception(type(e), e, None, file=sys.stderr)
+        result["exit"] = 1
+        result["diag"] = {"line": e.lineno or 1, "col": e.offset or 1, "message": type(e).__name__ + ": " + str(e.msg)}
+        return json.dumps(result)
+    recorder = _Recorder(max_steps) if trace else None
+    try:
+        if recorder:
+            sys.settrace(recorder.tracer)
+        exec(compiled, _ide_ns)
+    except _TraceLimit:
+        sys.settrace(None)
+        sys.stdout.flush()
+        print("\n[Trace stopped the program after %d steps]" % max_steps, file=sys.stderr)
+        result["exit"] = 1
+    except SystemExit as e:
+        sys.settrace(None)
+        code_ = e.code
+        if code_ is None:
+            result["exit"] = 0
+        elif isinstance(code_, int):
+            result["exit"] = code_
+        else:
+            print(code_, file=sys.stderr)
+            result["exit"] = 1
+    except BaseException as e:
+        sys.settrace(None)
+        if type(e).__name__ == "JsException" and "Output limit" in str(e):
+            raise
+        try:
+            sys.stdout.flush()
+        except Exception:
+            pass
+        tb = _user_tb(e.__traceback__)
+        traceback.print_exception(type(e), e, tb, file=sys.stderr)
+        result["exit"] = 1
+        line = _last_line(e.__traceback__)
+        if line:
+            result["diag"] = {"line": line, "message": type(e).__name__ + ": " + str(e)}
+    finally:
+        sys.settrace(None)
+        try:
+            sys.stdout.flush()
+            sys.stderr.flush()
+        except Exception:
+            pass
+    if recorder:
+        result["trace"] = {"steps": recorder.steps, "truncated": recorder.truncated}
+    return json.dumps(result)
+
+def _ide_after():
+    global _ide_ns
+    # Files the program never closed are flushed when collected, as when a real Python exits.
+    if _ide_ns is not None:
+        _ide_ns.clear()
+    _ide_ns = None
+    gc.collect()
+`;

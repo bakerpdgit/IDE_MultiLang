@@ -1,0 +1,57 @@
+import { expect, test } from '@playwright/test';
+import { existsSync, readFileSync } from 'node:fs';
+import { extname, join } from 'node:path';
+
+/**
+ * The built embed bundle, mounted by a page on another origin. Both origins are served by the test
+ * itself (page.route), the bundle's straight out of dist/, with the CORS header the real site sends
+ * from public/_headers. Needs `npm run build` first.
+ */
+const DIST = join(import.meta.dirname, '..', 'dist');
+const SITE = 'https://multicoder.test/';
+const HOST = 'https://school.test/';
+const TYPES: Record<string, string> = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.json': 'application/json', '.html': 'text/html', '.zip': 'application/zip' };
+
+test('the embed bundle runs Python and Java from another site', async ({ page }) => {
+  test.skip(!existsSync(join(DIST, 'embed', 'multicoder.js')), 'run `npm run build` first');
+  test.setTimeout(240_000);
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+
+  await page.route(`${SITE}**`, async (route) => {
+    const path = join(DIST, decodeURIComponent(new URL(route.request().url()).pathname));
+    if (!existsSync(path)) return route.fulfill({ status: 404, body: 'not found', headers: { 'Access-Control-Allow-Origin': '*' } });
+    await route.fulfill({ body: readFileSync(path), headers: { 'Content-Type': TYPES[extname(path)] ?? 'application/octet-stream', 'Access-Control-Allow-Origin': '*' } });
+  });
+  await page.route(`${HOST}**`, (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: `<!doctype html><html><head><link rel="stylesheet" href="${SITE}embed/multicoder.css"></head>
+<body><div id="ide" style="height:600px"></div>
+<script type="module">
+  import { mountIDE } from '${SITE}embed/multicoder.js';
+  window.ide = mountIDE(document.getElementById('ide'), { problemId: 'embed-test', languages: ['python', 'java'], persist: false, input: '20\\n22\\n' });
+</script></body></html>`,
+    }),
+  );
+
+  await page.goto(HOST);
+  await page.waitForFunction(() => 'ide' in window);
+  await expect(page.getByRole('combobox', { name: 'Language' }).locator('option')).toHaveCount(2);
+  const py = await page.evaluate(async () => {
+    const ide = (window as unknown as { ide: { setLanguage(l: string): Promise<void>; setCode(c: string): void; run(): Promise<{ exitCode: number; output: string }> } }).ide;
+    await ide.setLanguage('python');
+    ide.setCode('print(int(input()) + int(input()))\n');
+    return ide.run();
+  });
+  expect(py.output).toContain('42');
+  const java = await page.evaluate(async () => {
+    const ide = (window as unknown as { ide: { setLanguage(l: string): Promise<void>; setCode(c: string): void; run(): Promise<{ exitCode: number; output: string }> } }).ide;
+    await ide.setLanguage('java');
+    ide.setCode('import java.util.*;\npublic class Main { public static void main(String[] a) { Scanner s = new Scanner(System.in); System.out.println(s.nextInt() * s.nextInt()); } }\n');
+    return ide.run();
+  });
+  expect(java.output).toContain('440');
+  expect(errors).toEqual([]);
+});
