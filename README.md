@@ -9,8 +9,8 @@ browser. Nothing is installed and no code is sent to a server.
   one started.
 - **Data files**: create, upload and edit files for the program to read. Files it writes appear
   afterwards and carry over to the next run. Files can be kept in the browser.
-- **Trace** (Python, JavaScript, Java, C# and VB for now): after a run, drag through every step to see each
-  variable, Python Tutor style.
+- **Trace** (every language): after a run, drag through every step to see each variable, Python Tutor
+  style.
 - Code, input and kept files are saved in the browser, per problem.
 
 It is a standalone site and also a drop-in bundle for other sites: see the site's **Help & embedding**

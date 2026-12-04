@@ -6,12 +6,19 @@
  * Toolchain files live in runtimes/wasm-clang/: memfs and sysroot.tar are small and served as they
  * are; clang (30 MB) and lld (19 MB) are too big for Cloudflare Pages, so in production a Pages
  * Function (functions/runtimes/wasm-clang/[name].ts) streams them from a GitHub release.
+ *
+ * Trace: the source is instrumented (cpp/cppTrace.ts, with tree-sitter's C++ grammar, loaded the
+ * first time Trace is on) and compiled behind the recorder. If Clang will not take the traced
+ * source, the program is built as written and runs without a trace, with a note.
  */
 import type { RunFile, RunRequest } from '../ide/runner/protocol';
 import { RESULT_MAX_FILE_BYTES, RESULT_MAX_FILES } from '../ide/runner/protocol';
+import { TRACE_MAX_STEPS, type TraceStep } from '../ide/trace/format';
 import { InputQueue, Output, OutputLimitError, onMessages, post } from './common';
+import { instrumentCpp, tidyStep, TraceStream, tracedProgram } from './cpp/cppTrace';
 import { parseClangLog } from './cpp/diagnostics';
 import { Session, type Toolchain } from './cpp/wasmClang';
+import { loadTraceParser } from './treeSitter';
 
 let base = '';
 let toolchain: Promise<Toolchain> | null = null;
@@ -103,31 +110,88 @@ async function run(id: number, req: RunRequest): Promise<void> {
   const out = new Output();
   let exitCode = 0;
   let files: RunFile[] = req.files;
+  const notes: string[] = [];
+
+  // The trace: the steps the recorder sends, stamped with how much output there was by then.
+  const steps: Omit<TraceStep, 'out'>[] = [];
+  const outAt: number[] = [];
+  let truncated = false;
+  let tracedSource: string | null = null;
+  /** Why a program that builds runs without its trace. */
+  let untraced: string | null = null;
+  if (req.trace) {
+    try {
+      post({ type: 'status', text: 'Preparing the trace…' });
+      const traced = instrumentCpp(req.code, await loadTraceParser(base, 'tree-sitter-cpp.wasm'));
+      if ('code' in traced) tracedSource = tracedProgram(traced.code, TRACE_MAX_STEPS);
+      // tree-sitter's grammar is not Clang: a program it cannot read may still build.
+      else untraced = '[Trace could not read this program, so it ran without one]';
+    } catch (e) {
+      untraced = `[The trace could not be prepared (${(e as Error).message}), so the program ran without one]`;
+    }
+  }
+
   try {
     const session = await Session.create(tc);
     for (const f of req.files) session.fs.addFile(f.name, f.data);
     post({ type: 'status', text: 'Compiling…' });
-    const built = await session.build(FILE, req.code);
-    const diags = parseClangLog(built.log);
+    let built = tracedSource === null ? null : await session.build(FILE, tracedSource);
+    if (built && !built.ok) {
+      // Clang refused the traced source: build the program as written, which reports its own errors.
+      built = null;
+      untraced = '[Trace could not follow this program, so it ran without one]';
+    }
+    const traced = !!built;
+    built ??= await session.build(FILE, req.code);
+    const diags = traced ? [] : parseClangLog(built.log);
     post({ type: 'diagnostics', items: diags });
     if (!built.ok || !built.program) {
       out.write('err', built.log || 'The program could not be built.\n');
       exitCode = 1;
     } else {
+      // A program that does not build says what is wrong itself; one that does ran untraced.
+      if (untraced) notes.push(untraced);
       if (diags.some((d) => d.severity === 'warning')) post({ type: 'info', s: built.log });
       post({ type: 'status', text: 'Running…' });
       const stdin = new Stdin(new InputQueue(req.input), (line) => {
         if (req.echo) out.write('echo', line + '\n');
       });
+      const stream = traced
+        ? new TraceStream(
+            (json) => {
+              steps.push(tidyStep(JSON.parse(json) as Omit<TraceStep, 'out'>));
+              outAt.push(out.chars);
+            },
+            () => {
+              truncated = true;
+            },
+          )
+        : null;
       try {
         exitCode = await session.run(built.program, {
-          write: (fd, text) => out.write(fd === 2 ? 'err' : 'out', text),
+          write: (fd, text) => {
+            if (fd !== 2) out.write('out', text);
+            else {
+              const shown = stream ? stream.write(text) : text;
+              if (shown) out.write('err', shown);
+            }
+          },
           read: (max) => stdin.read(max),
         });
       } catch (e) {
         if (e instanceof OutputLimitError) throw e;
-        out.write('err', describeTrap(e) + '\n');
+        const message = describeTrap(e);
+        out.write('err', message + '\n');
         exitCode = 134;
+        const last = steps[steps.length - 1];
+        if (last) {
+          steps.push({ ...last, event: 'exception', note: message });
+          outAt.push(out.chars);
+        }
+      }
+      if (truncated) {
+        exitCode = 0;
+        notes.push(`[Trace stopped the program after ${TRACE_MAX_STEPS.toLocaleString()} steps]`);
       }
       const names = new Set(req.files.map((f) => f.name));
       for (const p of session.writes) names.add(p.replace(/^(\.\/|\/)+/, ''));
@@ -148,6 +212,8 @@ async function run(id: number, req: RunRequest): Promise<void> {
   } catch {
     /* capped */
   }
+  for (const s of notes) post({ type: 'info', s: `\n${s}\n` });
+  if (steps.length) post({ type: 'trace', trace: { steps: steps.map((s, i) => ({ ...s, out: outAt[i]! })), truncated } });
   const kept = files.filter((f) => f.data.length <= RESULT_MAX_FILE_BYTES).slice(0, RESULT_MAX_FILES);
   post({ type: 'files', files: kept.map((f) => ({ name: f.name, data: f.data.slice() })), skipped: files.filter((f) => !kept.includes(f)).map((f) => f.name) });
   post({ type: 'done', id, exitCode });
