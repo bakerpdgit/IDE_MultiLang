@@ -4,7 +4,8 @@
  * highlighted line while a trace is being replayed.
  */
 import { basicSetup } from 'codemirror';
-import { Compartment, EditorState, StateEffect, StateField, type Extension } from '@codemirror/state';
+import { acceptCompletion, completionStatus, insertCompletionText, pickedCompletion, selectedCompletion } from '@codemirror/autocomplete';
+import { Compartment, EditorState, Prec, StateEffect, StateField, type Extension } from '@codemirror/state';
 import { Decoration, EditorView, keymap, type DecorationSet } from '@codemirror/view';
 import { indentWithTab } from '@codemirror/commands';
 import { HighlightStyle, indentUnit, syntaxHighlighting } from '@codemirror/language';
@@ -63,6 +64,29 @@ const traceLineField = StateField.define<DecorationSet>({
   provide: (f) => EditorView.decorations.from(f),
 });
 
+/**
+ * Tab while the completion menu is open: complete the word and nothing more. Enter (the standard
+ * keymap) still applies the whole completion, so `for` + Enter gives the `for name in collection:`
+ * template while `for` + Tab gives `for`, and `ran` + Tab gives `range`. Without this Tab
+ * indented the line under the open menu. A template is a completion whose `apply` is a function;
+ * its word is its label, put in place of the word before the cursor.
+ */
+function completeWordOnly(view: EditorView): boolean {
+  if (completionStatus(view.state) !== 'active') return false;
+  const c = selectedCompletion(view.state);
+  if (!c) return false;
+  if (typeof c.apply !== 'function') return acceptCompletion(view);
+  const head = view.state.selection.main.head;
+  const line = view.state.doc.lineAt(head);
+  const typed = /[\w$]*$/.exec(line.text.slice(0, head - line.from))![0];
+  view.dispatch({
+    ...insertCompletionText(view.state, c.label, head - typed.length, head),
+    annotations: pickedCompletion.of(c),
+    userEvent: 'input.complete',
+  });
+  return true;
+}
+
 export class CodeEditor {
   readonly view: EditorView;
   private lang = new Compartment();
@@ -76,6 +100,8 @@ export class CodeEditor {
       state: EditorState.create({
         doc: '',
         extensions: [
+          // Ahead of the snippet keymap's Tab, so a word can be completed inside a template's field.
+          Prec.highest(keymap.of([{ key: 'Tab', run: completeWordOnly }])),
           basicSetup,
           keymap.of([
             { key: 'Mod-Enter', run: () => (opts.onRun(), true) },
