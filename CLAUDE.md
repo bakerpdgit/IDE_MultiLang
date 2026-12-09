@@ -25,8 +25,10 @@ CodeMirror closes brackets as you type.
 - `src/ide/`: the embeddable component, no site code. `index.ts` (`mountIDE`, the `Ide` class and its
   handle), `languages.ts` (registry and worker URLs), `runner/` (protocol and `RunnerHost`), `files.ts` and
   `filesPanel.ts` (data files), `storage.ts` (IndexedDB), `trace/` (format, JS instrumenter, viewer),
-  `editor.ts` (CodeMirror 6), `ide.css` (everything scoped under `.mlide`).
+  `editor.ts` (CodeMirror 6), `ide.css` (everything scoped under `.mlide`), `tk/` (the Window pane
+  and the tkinter renderer, styled by `tk.css` under `.tkx-`).
 - `src/workers/`: one module worker per family: `python`, `js`, `java`, `dotnet` (C# and VB), `cpp`.
+  `python/tk/` holds tkinter and turtle for the Python worker.
   `common.ts` has the shared `Output` (batched, capped) and `InputQueue`.
 - `src/site/`: the standalone site's header, theme, and the Help page (`help.html` is static HTML).
 - `runtime/`: the C# runner for .NET (Roslyn host), ported from dotnetcoder.
@@ -71,6 +73,21 @@ bundle. The secrets are `CLOUDFLARE_API_TOKEN` (Cloudflare Pages: Edit) and `CLO
 - Pyodide's JSPI is deleted before loading: terminating a worker mid-JSPI call can kill the tab.
 - Files are mounted in `/work` and the run chdirs there; never walk `/` (it holds Pyodide's stdlib).
   `gc.collect()` runs before collecting files, so files a program never closed are flushed.
+- **tkinter and turtle** (`python/tk/`): pythoncoder's pure-Python tkinter package and CPython 3.13's
+  unmodified `turtle.py` (copied via miniboard; keep the three in step), a chunk loaded only for a
+  program that imports them (`usesTk`), written to `/lib/mc_tk`. Python posts drawing ops as `tk`
+  batches (gathered for 16 ms) to `src/ide/tk/renderer.ts` in the Window pane (`tk/pane.ts`).
+  pythoncoder blocks the worker on shared memory to ask the page things; **here nothing waits for
+  the page**, so `_coder_tk_host.py` (ours) answers instead: the screen is 1366x768, widget sizes
+  come from its own pack / grid / place estimate (`_Layout`), and message boxes and prompts
+  (`textinput`, `simpledialog`) read the Test Input. Delays spin the worker (`tk_sleep`), so an
+  animation is seen. `mainloop()` / `done()` return at once (patched in `TK_SETUP`); after the
+  program's last line `tkEventLoop` runs `_ide_tk_step()` a turn at a time, awaiting between turns
+  so the page's `tk-events` (posted through `RunnerHost.tell`) arrive. It ends when the window
+  closes, the program quits, or (turtle, `idle_exit`) nothing could still happen. A program's own
+  `while True: update()` loop draws but cannot see keys. RESET restores `time.sleep`.
+  `test/pythonTk.test.ts` runs the package and the host under native Python; `e2e/tkinter.spec.ts`
+  drives the real thing.
 
 ### JavaScript
 - Every JS run gets a fresh worker (`singleUse`), because a program can leave timers and listeners.

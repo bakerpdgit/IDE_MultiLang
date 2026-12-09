@@ -39,7 +39,9 @@ export interface RunRequest {
 
 export type ToWorker =
   | { type: 'init'; base: string }
-  | ({ type: 'run'; id: number } & RunRequest);
+  | ({ type: 'run'; id: number } & RunRequest)
+  /** Python: clicks and keys in a tkinter window (a JSON array from TkRenderer.poll). */
+  | { type: 'tk-events'; events: string };
 
 export type FromWorker =
   /** The runtime is loaded and the next run will start at once. */
@@ -55,6 +57,8 @@ export type FromWorker =
   /** Every file in the working folder after the run (sent even when the program failed). */
   | { type: 'files'; files: RunFile[]; skipped?: string[] }
   | { type: 'trace'; trace: TraceData }
+  /** Python: a batch of tkinter drawing (a JSON array of operations for TkRenderer.flush). */
+  | { type: 'tk'; ops: string }
   /** The run printed too much: the page terminates the worker. */
   | { type: 'limit' }
   | { type: 'done'; id: number; exitCode: number; error?: string }

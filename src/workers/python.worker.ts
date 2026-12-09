@@ -5,12 +5,18 @@
  *
  * input() and sys.stdin read the Test Input. The program runs as main.py in /work, where the
  * data files are written before the run and read back after it (even when it fails).
+ *
+ * A program that imports tkinter or turtle also gets pythoncoder's tkinter package and CPython's
+ * turtle.py (python/tk/setup.ts). Its drawing is posted to the page as `tk` batches, and the
+ * clicks and keys the page sends back (`tk-events`) are handed to Python by the window's event
+ * loop, which runs here a step at a time once the program's last line has run.
  */
 import type { PyodideAPI } from 'pyodide';
 import type { RunRequest } from '../ide/runner/protocol';
 import { TRACE_MAX_STEPS, type TraceData } from '../ide/trace/format';
 import { InputQueue, Output, OutputLimitError, onMessages, post } from './common';
 import { collectFiles, mountFiles, type EmFS } from './emfs';
+import { TK_SETUP, usesTk } from './python/tk/setup';
 
 const WORK = '/work';
 const out = new Output();
@@ -18,6 +24,46 @@ let input = new InputQueue('');
 let echo = false;
 let pyodide: Promise<PyodideAPI> | null = null;
 let base = '';
+
+/** The most tkinter drawing one run may send the page (then it is stopped, like too much output). */
+const TK_RUN_MAX_CHARS = 32 * 1024 * 1024;
+/** Drawing is gathered for this long before it is posted, so a fast turtle is not a message per line. */
+const TK_POST_EVERY_MS = 16;
+const tk = {
+  /** Operations not yet posted, each a JSON array without its brackets. */
+  pending: [] as string[],
+  lastPost: 0,
+  chars: 0,
+  /** Batches of clicks and keys from the page, each a JSON array. */
+  events: [] as string[],
+  /** Ends the event loop's wait early when the page sends something. */
+  wake: null as (() => void) | null,
+};
+
+function tkPost(): void {
+  if (tk.pending.length) post({ type: 'tk', ops: `[${tk.pending.join(',')}]` });
+  tk.pending = [];
+  tk.lastPost = performance.now();
+}
+
+/** Join JSON arrays into one, without parsing them. */
+function joinArrays(parts: string[]): string {
+  const inner = parts.map((p) => p.trim().slice(1, -1).trim()).filter(Boolean);
+  return inner.length ? `[${inner.join(',')}]` : '';
+}
+
+/** Wait for the event loop's next turn, or until the page sends a click or a key. */
+function tkPause(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      tk.wake = null;
+      resolve();
+    };
+    const timer = setTimeout(done, Math.max(0, ms));
+    tk.wake = done;
+  });
+}
 
 function emFs(py: PyodideAPI): EmFS {
   const FS = py.FS as unknown as EmFS & { isDir(mode: number): boolean };
@@ -62,6 +108,34 @@ function load(): Promise<PyodideAPI> {
       },
       out_chars: () => out.chars,
       flush: () => out.flush(),
+      // _coder_tk_host.py: tkinter's drawing, the page's clicks and keys, and real delays.
+      tk_flush: (ops: string) => {
+        const text = String(ops).trim();
+        tk.chars += text.length;
+        if (tk.chars > TK_RUN_MAX_CHARS) {
+          out.flush();
+          post({ type: 'info', s: '\n[Drawing limit reached: the program was stopped after drawing too much]\n' });
+          post({ type: 'limit' });
+          throw new OutputLimitError();
+        }
+        const inner = text.slice(1, -1).trim();
+        if (inner) tk.pending.push(inner);
+        if (performance.now() - tk.lastPost >= TK_POST_EVERY_MS) tkPost();
+      },
+      tk_poll: () => {
+        const events = joinArrays(tk.events);
+        tk.events = [];
+        return events;
+      },
+      // A delay really passes (the worker spins; the page keeps painting), so an animation is seen.
+      tk_sleep: (ms: number) => {
+        tkPost();
+        out.flush();
+        const end = performance.now() + (Number(ms) || 0);
+        while (performance.now() < end) {
+          /* waiting */
+        }
+      },
     });
     py.FS.mkdirTree(WORK);
     py.runPython(SETUP);
@@ -81,6 +155,11 @@ onMessages(async (m) => {
     }
     return;
   }
+  if (m.type === 'tk-events') {
+    tk.events.push(m.events);
+    tk.wake?.();
+    return;
+  }
   if (m.type === 'run') await run(m.id, m);
 });
 
@@ -98,10 +177,23 @@ async function run(id: number, req: RunRequest): Promise<void> {
   const fs = emFs(py);
   let exitCode = 1;
   let error: string | undefined;
+  const pySources = req.files.filter((f) => f.name.endsWith('.py')).map((f) => new TextDecoder().decode(f.data));
+  const tkKind = usesTk(req.code, ...pySources);
+  tk.pending = [];
+  tk.events = [];
+  tk.chars = 0;
+  tk.lastPost = performance.now();
   try {
     py.runPython(RESET);
     mountFiles(fs, WORK, req.files);
     py.runPython(`import os; os.chdir(${JSON.stringify(WORK)})`);
+    if (tkKind) {
+      post({ type: 'status', text: 'Loading tkinter…' });
+      const { TK_FILES } = await import('./python/tk/sources');
+      py.globals.set('__mc_tk_files__', JSON.stringify(TK_FILES));
+      py.globals.set('__mc_turtle__', tkKind === 'turtle');
+      py.runPython(TK_SETUP);
+    }
     post({ type: 'status', text: 'Running…' });
     const runFn = py.globals.get('_ide_run') as (code: string, trace: boolean, max: number) => string;
     const result = JSON.parse(runFn(req.code, req.trace, TRACE_MAX_STEPS)) as {
@@ -112,9 +204,18 @@ async function run(id: number, req: RunRequest): Promise<void> {
     exitCode = result.exit;
     if (result.diag) post({ type: 'diagnostics', items: [{ ...result.diag, severity: 'error' }] });
     if (result.trace) post({ type: 'trace', trace: result.trace });
+    if (tkKind && exitCode === 0) exitCode = await tkEventLoop(py);
   } catch (e) {
     if (!(e instanceof OutputLimitError) && !String(e).includes('Output limit reached')) error = String(e);
   } finally {
+    if (tkKind) {
+      try {
+        py.runPython('_ide_tk_end()');
+      } catch {
+        /* nothing left to end */
+      }
+      tkPost();
+    }
     try {
       out.flush();
     } catch {
@@ -131,10 +232,43 @@ async function run(id: number, req: RunRequest): Promise<void> {
   post({ type: 'done', id, exitCode, error });
 }
 
+/**
+ * After the program's last line: while a window is open that a click, a key or a timer could
+ * still change, run its event loop a turn at a time, giving the worker's own event loop the gaps
+ * between turns so the page's `tk-events` arrive. Ends when the window is closed, the program
+ * quits, or (turtle) nothing is left that could happen; Stop terminates the worker as ever.
+ */
+async function tkEventLoop(py: PyodideAPI): Promise<number> {
+  tkPost();
+  if (!py.runPython('_ide_tk_wants_loop()')) return 0;
+  tkPost();
+  out.flush();
+  post({ type: 'status', text: 'Running: the window is waiting for clicks and keys (close it or press Stop to end)' });
+  for (;;) {
+    let delay: number;
+    try {
+      delay = Number(py.runPython('_ide_tk_step()'));
+    } catch (e) {
+      if (e instanceof OutputLimitError || String(e).includes('Output limit reached')) throw e;
+      out.flush();
+      out.write('err', `${String(e).replace(/^PythonError:\s*/, '')}\n`);
+      return 1;
+    }
+    tkPost();
+    out.flush();
+    if (!(delay >= 0)) return 0;
+    await tkPause(delay * 1000);
+  }
+}
+
 const RESET = String.raw`
 import sys as _r_sys, importlib as _r_il
 _r_sys.settrace(None)
 _r_sys.dont_write_bytecode = True
+import time as _r_time
+if hasattr(_r_time, '_coder_real_sleep'):
+    _r_time.sleep = _r_time._coder_real_sleep
+del _r_time
 for _r_name, _r_mod in list(_r_sys.modules.items()):
     _r_file = getattr(_r_mod, '__file__', None)
     if isinstance(_r_file, str) and not _r_file.startswith('/lib/'):

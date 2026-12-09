@@ -46,6 +46,15 @@ test('the embed bundle runs Python and Java from another site', async ({ page })
     return ide.run();
   });
   expect(py.output).toContain('42');
+  // turtle loads the tkinter chunk in the worker, from the bundle's own site, and draws in the page.
+  const turtle = await page.evaluate(async () => {
+    const ide = (window as unknown as { ide: { setCode(c: string): void; run(): Promise<{ exitCode: number; output: string }> } }).ide;
+    ide.setCode('import turtle\nt = turtle.Turtle()\nt.circle(40)\nprint("drawn")\n');
+    return ide.run();
+  });
+  expect(turtle.output).toContain('drawn');
+  await expect(page.locator('.tkx-titletext')).toHaveText(/Python Turtle Graphics/);
+  await expect(page.locator('.tkx-window')).toHaveCSS('position', 'relative'); // tk.css came with the bundle
   const java = await page.evaluate(async () => {
     const ide = (window as unknown as { ide: { setLanguage(l: string): Promise<void>; setCode(c: string): void; run(): Promise<{ exitCode: number; output: string }> } }).ide;
     await ide.setLanguage('java');

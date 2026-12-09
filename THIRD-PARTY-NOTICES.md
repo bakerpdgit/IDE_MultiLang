@@ -10,6 +10,7 @@ free redistribution as long as its notices travel with it, which is what this fi
 | Language | Component | Licence | Where it comes from |
 |---|---|---|---|
 | Python | [Pyodide](https://github.com/pyodide/pyodide) 0.29.3 (CPython 3.13 compiled to WebAssembly, standard library only) | MPL-2.0 (Pyodide); PSF-2.0 (CPython) | the `pyodide` npm package, copied into `public/runtimes/pyodide/` by `scripts/copy-runtimes.mjs` |
+| Python | CPython 3.13's `Lib/turtle.py`, unmodified (its own licence header travels with it) | PSF-2.0 | `src/workers/python/tk/python/turtle.py`, loaded only by programs that use turtle |
 | Java | TeaVM, teavm-javac, OpenJDK's `javac` and class library (details below) | Apache-2.0; GPL-2.0 with the Classpath Exception | committed in `public/runtimes/teavm/` |
 | C# / VB.NET | [.NET runtime and class libraries](https://github.com/dotnet/runtime) and [Roslyn](https://github.com/dotnet/roslyn) | MIT, © .NET Foundation and Contributors | built from `runtime/` into `public/runtimes/dotnet/` by `npm run build:runtime` |
 | C++ | [LLVM](https://llvm.org) Clang 8 and lld, compiled to WebAssembly | Apache-2.0 WITH LLVM-exception (and the University of Illinois/NCSA licence for LLVM 8) | `clang` and `lld`, served from a GitHub release by `functions/runtimes/wasm-clang/[name].ts` |
