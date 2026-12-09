@@ -131,6 +131,11 @@ export class RunnerHost {
     });
   }
 
+  /** Tell the running program something (a tkinter window's clicks and keys). Ignored between runs. */
+  tell(m: ToWorker): void {
+    if (this.active) this.send(this.active.slot, m);
+  }
+
   /** End the current run now. The worker is thrown away and a new one started. */
   stop(): void {
     if (this.active) this.end({ exitCode: 1, ended: 'stopped' }, true);

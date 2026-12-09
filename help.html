@@ -49,7 +49,7 @@
         <table>
           <thead><tr><th>Language</th><th>Engine</th><th>Reading input</th><th>Good to know</th></tr></thead>
           <tbody>
-            <tr><td>Python 3.13</td><td>Pyodide (CPython compiled to WebAssembly)</td><td><code>input()</code>, <code>sys.stdin</code></td><td>The standard library only: no packages to install.</td></tr>
+            <tr><td>Python 3.13</td><td>Pyodide (CPython compiled to WebAssembly)</td><td><code>input()</code>, <code>sys.stdin</code></td><td>The standard library only: no packages to install. <code>turtle</code> and <code>tkinter</code> work: the window appears beside the editor (see <a href="#tkinter">below</a>).</td></tr>
             <tr><td>JavaScript</td><td>Your browser's own engine, with Node.js-style <code>require</code></td><td><code>require('fs').readFileSync(0, 'utf8')</code>, <code>readline</code>, or <code>input()</code></td><td><code>fs</code>, <code>readline</code>, <code>path</code>, <code>os</code>, <code>util</code> and <code>process</code> work as in Node; there are no npm packages.</td></tr>
             <tr><td>Java 21</td><td>OpenJDK's <code>javac</code> and TeaVM, both WebAssembly</td><td><code>Scanner</code>, <code>BufferedReader(new InputStreamReader(System.in))</code></td><td>The file is named after the public class. <code>File</code>, <code>Files</code>, <code>FileReader</code>, <code>FileWriter</code> and <code>PrintWriter</code> work on the data files. Needs a recent browser (Chrome 119+, Firefox 120+, Safari 18.2+). <code>new int[-1]</code> stops the program rather than throwing an exception that can be caught.</td></tr>
             <tr><td>C++17</td><td>Clang 8 and lld, compiled to WebAssembly</td><td><code>cin</code>, <code>getline</code>, <code>scanf</code></td><td>Exceptions (<code>throw</code>, <code>try</code>) are not available. <code>fstream</code> and <code>fopen</code> work on the data files.</td></tr>
@@ -57,6 +57,14 @@
             <tr><td>Visual Basic</td><td>As C#</td><td><code>Console.ReadLine()</code></td><td>A <code>Module</code> with <code>Sub Main</code>.</td></tr>
           </tbody>
         </table>
+
+        <h3 id="tkinter">Python: turtle and tkinter windows</h3>
+        <p>A Python program that imports <code>turtle</code> or <code>tkinter</code> opens its window in a <b>Window</b> pane beside the editor; the <b>Fit</b> menu shrinks it to the room there, or shows it at a set size. The window stays after the program ends, until the next run. <code>turtle</code> is CPython's own, and draws as it moves.</p>
+        <ul>
+          <li><b>Prompts read the Test Input.</b> <code>textinput</code>, <code>numinput</code> and <code>simpledialog</code> take the next line, as <code>input()</code> does. A message box is printed in the output; a yes/no question reads a line (<code>yes</code>, <code>no</code>, or the first letter).</li>
+          <li><b>Clicks and keys work once the program's last line has run.</b> <code>mainloop()</code> and <code>turtle.done()</code> return straight away, and the window then answers <code>onkey</code>, <code>onclick</code>, <code>ontimer</code>, buttons and the rest until it is closed or <b>Stop</b> is pressed. A turtle drawing with nothing left to wait for simply finishes. A game loop of its own (<code>while True: screen.update()</code>) still runs and draws, but cannot see keys while it loops: use <code>ontimer</code> instead.</li>
+          <li>Sizes the program asks for (<code>winfo_width()</code> and the like) are worked out the way Tk lays the window out, and can be a few pixels from what you see.</li>
+        </ul>
 
         <h2 id="embedding">Embedding the editor in another site</h2>
         <p>The editor on this site is one ES module, <code>multicoder.js</code>, with a stylesheet and a worker script per language family. Another site can drop it into any element. Nothing needs installing on that site's server: no build step, and no special response headers (it does not need cross-origin isolation).</p>

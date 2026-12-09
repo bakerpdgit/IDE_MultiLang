@@ -13,6 +13,7 @@ import { RunnerHost, familyOf, type RunOutcome } from './runner/host';
 import type { LangId } from './runner/protocol';
 import { SETTINGS, keys, openStore, type Store } from './storage';
 import { TraceView } from './trace/view';
+import { TkPane } from './tk/pane';
 
 export type { LangId } from './runner/protocol';
 
@@ -94,6 +95,7 @@ class Ide {
   private host: RunnerHost;
   private output = new OutputPane();
   private trace = new TraceView();
+  private tkPane = new TkPane();
   private files = new FileSet();
   private filesPanel: FilesPanel;
   private input: HTMLTextAreaElement;
@@ -178,7 +180,8 @@ class Ide {
 
     const features = opts.features ?? {};
     const splitter = h('div', { class: 'mlide-splitter', role: 'separator', 'aria-orientation': 'horizontal', 'aria-label': 'Resize the editor', tabindex: '0' });
-    const main = h('div', { class: 'mlide-main' }, editorBox, this.filesPanel.el);
+    this.tkPane.onEvents = (events) => this.host.tell({ type: 'tk-events', events });
+    const main = h('div', { class: 'mlide-main' }, editorBox, this.tkPane.el, this.filesPanel.el);
     this.root = h(
       'div',
       { class: 'mlide' },
@@ -283,6 +286,7 @@ class Ide {
     this.lang = lang;
     this.select.value = lang.id;
     this.output.clear();
+    this.tkPane.reset();
     this.clearTrace();
     void this.store.then((s) => s.set(this.k.lang, lang.id));
     await this.loadCode(lang);
@@ -330,6 +334,7 @@ class Ide {
     this.clearTrace();
     this.showTab('output');
     this.editor.clearDiagnostics();
+    this.tkPane.reset();
     this.setRunning(true);
     const loading = this.loading.get(lang.family);
     this.setStatus(loading ?? 'Running…', 'busy');
@@ -361,11 +366,15 @@ class Ide {
               this.trace.set(m.trace);
               traced = m.trace.steps.length > 0;
               break;
+            case 'tk':
+              this.tkPane.ops(m.ops);
+              break;
           }
         },
       },
       this.opts.timeLimitMs ?? 0,
     );
+    this.tkPane.end();
     const ms = performance.now() - started;
     const secs = ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(2)} s`;
     const end = (text: string, kind: 'ok' | 'error') => {
@@ -488,6 +497,7 @@ class Ide {
     this.media.removeEventListener('change', this.applyTheme);
     this.host.dispose();
     this.trace.destroy();
+    this.tkPane.destroy();
     this.editor.destroy();
     this.root.remove();
   }

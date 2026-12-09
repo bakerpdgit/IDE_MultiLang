@@ -410,6 +410,26 @@
   background-image: linear-gradient(90deg, transparent, var(--mlide-active-line), transparent);
 }
 
+/* ── the tkinter / turtle window ── */
+.mlide-tk {
+  flex: 1 1 0;
+  min-width: 240px;
+}
+.mlide-tk-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: var(--mlide-gutter-bg);
+}
+.mlide-tk-host {
+  min-height: 100%;
+}
+.mlide-select-small {
+  min-width: 0;
+  padding: 2px 6px;
+  font-size: 12.5px;
+}
+
 /* ── files ── */
 .mlide-files {
   width: 340px;
@@ -794,6 +814,9 @@
   .mlide-files {
     width: auto;
     max-height: 45vh;
+  }
+  .mlide-tk {
+    min-height: 260px;
   }
   .mlide-bottom {
     grid-template-columns: 1fr;
