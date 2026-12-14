@@ -107,7 +107,10 @@ bundle. The secrets are `CLOUDFLARE_API_TOKEN` (Cloudflare Pages: Edit) and `CLO
   shown without reflection). The recorder `__McTrace` (Java, in the same file) sends each step as
   JSON over the stderr command channel (`COMMAND_CHAR` + `T`); `InputBridge.finishCommand` hands it
   on. Locals are listed only when surely assigned and only the innermost function's (a lambda may
-  read only effectively final captures). javac refusing the traced source returns `trace-refused`
+  read only effectively final captures). A function with no value to return ends on a return step
+  (`__McTrace.v`, as every language's trace does, so the last line's output is seen), but only where
+  `completesNormally` is sure the end is reachable: javac refuses an unreachable statement, which
+  would cost the whole trace. javac refusing the traced source returns `trace-refused`
   and the worker runs it again untraced with a note: keep that fallback. The step limit throws
   `__McTraceLimit extends Error`, so `catch (Exception e)` does not swallow it. TeaVM's
   `getSimpleName()` throws for array classes, so the recorder names arrays itself, and nothing in

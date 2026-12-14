@@ -489,14 +489,14 @@ function run(id: number, req: RunRequest): void {
 
   let source = req.code.replace(/^#!.*/, '');
   if (tracer) source = instrumentJs(source);
-  const params = ['require', 'module', 'exports', '__filename', '__dirname', 'process', 'console', 'input', 'prompt', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'setImmediate', 'Buffer', '__t', '__enter', '__exit', '__r'];
+  const params = ['require', 'module', 'exports', '__filename', '__dirname', 'process', 'console', 'input', 'prompt', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'setImmediate', 'Buffer', '__t', '__enter', '__exit', '__r', '__v'];
   const module = { exports: {} };
-  const traceApi = tracer?.api() ?? { __t() {}, __enter() {}, __exit() {}, __r: (_l: number, v: unknown) => v };
+  const traceApi = tracer?.api() ?? { __t() {}, __enter() {}, __exit() {}, __r: (_l: number, v: unknown) => v, __v() {} };
   const args = [
     require, module, module.exports, '/work/main.js', '/work', process, console_, lineReader, lineReader,
     wrapTimer('timeout'), wrapTimer('interval'), clear, clear, (fn: () => void, ...a: unknown[]) => wrapTimer('timeout')(fn, 0, ...a),
     { from: (s: unknown) => new BufferLike(toBytes(s)) },
-    traceApi.__t, traceApi.__enter, traceApi.__exit, traceApi.__r,
+    traceApi.__t, traceApi.__enter, traceApi.__exit, traceApi.__r, traceApi.__v,
   ];
   post({ type: 'status', text: 'Running…' });
   guard(() => {

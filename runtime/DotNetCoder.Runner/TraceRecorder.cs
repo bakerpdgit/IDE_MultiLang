@@ -29,6 +29,7 @@ internal sealed class TraceRecorder
     internal const string EnterKey = "MultiCoder.Trace.Enter";
     internal const string LeaveKey = "MultiCoder.Trace.Leave";
     internal const string ReturnKey = "MultiCoder.Trace.Return";
+    internal const string EndKey = "MultiCoder.Trace.End";
 
     private const int MaxItems = 60;
     private const int MaxObjects = 400;
@@ -40,6 +41,8 @@ internal sealed class TraceRecorder
         public string Func { get; }
         public string[]? Names;
         public object?[]? Values;
+        /// <summary>The line of its last step.</summary>
+        public int LastLine;
     }
 
     private readonly int _max;
@@ -61,18 +64,19 @@ internal sealed class TraceRecorder
         _outChars = outChars;
     }
 
-    /// <summary>Hands the program its four entry points; <see cref="Uninstall"/> takes them back.</summary>
+    /// <summary>Hands the program its five entry points; <see cref="Uninstall"/> takes them back.</summary>
     public void Install()
     {
         AppContext.SetData(LineKey, new Action<int, string[]?, object?[]?>(Line));
         AppContext.SetData(EnterKey, new Action<string>(f => _stack.Add(new Frame(f))));
         AppContext.SetData(LeaveKey, new Action(() => { if (_stack.Count > 0) _stack.RemoveAt(_stack.Count - 1); }));
         AppContext.SetData(ReturnKey, new Action<int, object?>((line, value) => Record(line, "return", "returns " + Describe(value))));
+        AppContext.SetData(EndKey, new Action<int, string[]?, object?[]?>(End));
     }
 
     public static void Uninstall()
     {
-        foreach (var key in new[] { LineKey, EnterKey, LeaveKey, ReturnKey }) AppContext.SetData(key, null);
+        foreach (var key in new[] { LineKey, EnterKey, LeaveKey, ReturnKey, EndKey }) AppContext.SetData(key, null);
     }
 
     private void Line(int line, string[]? names, object?[]? values)
@@ -82,7 +86,23 @@ internal sealed class TraceRecorder
         var top = _stack[^1];
         top.Names = names;
         top.Values = values;
+        top.LastLine = line;
         Record(line, "line", null);
+    }
+
+    /// <summary>
+    /// A function with no value to return, returning, with its variables as they are now. Line 0
+    /// is the end of top-level statements: the frame's last line, noted as the program's end.
+    /// </summary>
+    private void End(int line, string[]? names, object?[]? values)
+    {
+        if (_stack.Count == 0) _stack.Add(new Frame("Main"));
+        var top = _stack[^1];
+        var at = line > 0 ? line : top.LastLine;
+        if (at <= 0) return;
+        top.Names = names;
+        top.Values = values;
+        Record(at, "return", line > 0 ? null : "end");
     }
 
     /// <summary>The last step again, marked as where an uncaught exception ended the run.</summary>

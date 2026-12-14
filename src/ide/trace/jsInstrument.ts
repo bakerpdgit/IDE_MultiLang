@@ -8,6 +8,9 @@
  *   dead zone throws, and is left out);
  * - each function body: `__enter("name"); try { … } finally { __exit() }`;
  * - each `return x`: `return __r(LINE, x)`, which records the value being returned;
+ * - a return step with no value, `__v(LINE, getter)`, before each bare `return;`, at the end of
+ *   each function body (on its closing brace's line) and at the end of the program, so the last
+ *   line's output and changes are seen;
  * - a single statement where a block could be (`if (a) b;`) gets braces, so it can be preceded.
  */
 import { Parser, type Node, type Options } from 'acorn';
@@ -21,7 +24,7 @@ export const PARSE_OPTIONS: Options = {
 };
 
 // acorn's ESTree nodes, loosely: every node has a type and offsets; the rest is read by name.
-type N = Node & { [key: string]: unknown; loc?: { start: { line: number } } };
+type N = Node & { [key: string]: unknown; loc?: { start: { line: number }; end: { line: number } } };
 
 interface Insert {
   at: number;
@@ -34,7 +37,7 @@ interface Scope {
   names: Set<string>;
 }
 
-const SKIP_NAMES = new Set(['arguments', 'eval', 'undefined', '__t', '__enter', '__exit', '__r']);
+const SKIP_NAMES = new Set(['arguments', 'eval', 'undefined', '__t', '__enter', '__exit', '__r', '__v']);
 
 export function instrumentJs(code: string): string {
   const ast = Parser.parse(code, PARSE_OPTIONS) as unknown as N;
@@ -147,6 +150,9 @@ export function instrumentJs(code: string): string {
       hoisted(body, scope.names, true);
       insert(body.start + 1, `__enter(${label});try{`);
       statementList(body.body as N[]);
+      // The body's own let / const / class are in scope at its end too.
+      lexical(body.body as N[], scope.names);
+      insert(body.end - 1, `;__v(${body.loc?.end.line ?? line(body)},${getter()})`);
       insert(body.end - 1, '}finally{__exit()}');
     } else {
       // An expression body may be parenthesised (`() => ({ a: 1 })`), and acorn's node for it
@@ -175,6 +181,9 @@ export function instrumentJs(code: string): string {
         hoisted(node, scope.names, true);
         scopes.push(scope);
         statementList(node.body as N[]);
+        lexical(node.body as N[], scope.names);
+        // The program's end: 0 is the line of its last step. On a line of its own, past any comment.
+        insert(code.length, `\n;__v(0,${getter()})`);
         scopes.pop();
         return;
       }
@@ -230,7 +239,7 @@ export function instrumentJs(code: string): string {
           insert(arg.start, `__r(${line(node)},`);
           visit(arg, node);
           insert(arg.end, ')');
-        }
+        } else insert(node.start, `__v(${line(node)},${getter()});`);
         return;
       case 'CatchClause': {
         const scope: Scope = { fn: false, names: new Set() };

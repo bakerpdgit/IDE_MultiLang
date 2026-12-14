@@ -21,12 +21,14 @@ type Getter = () => Record<string, unknown>;
 interface LiveFrame {
   func: string;
   get: Getter | null;
+  /** The line of its last step. */
+  line: number;
 }
 
 export class JsTracer {
   steps: TraceStep[] = [];
   truncated = false;
-  private stack: LiveFrame[] = [{ func: 'Global', get: null }];
+  private stack: LiveFrame[] = [{ func: 'Global', get: null, line: 0 }];
 
   constructor(
     private readonly max: number,
@@ -37,11 +39,20 @@ export class JsTracer {
   api() {
     return {
       __t: (line: number, get: Getter) => {
-        this.top().get = get;
+        const top = this.top();
+        top.get = get;
+        top.line = line;
         this.record(line, 'line');
       },
+      /** Returning with no value; line 0 is the frame's last line (the end of the program). */
+      __v: (line: number, get: Getter) => {
+        const top = this.top();
+        top.get = get;
+        const at = line || top.line;
+        if (at) this.record(at, 'return', this.stack.length === 1 ? 'end' : undefined);
+      },
       __enter: (func: string) => {
-        this.stack.push({ func, get: null });
+        this.stack.push({ func, get: null, line: 0 });
       },
       __exit: () => {
         if (this.stack.length > 1) this.stack.pop();

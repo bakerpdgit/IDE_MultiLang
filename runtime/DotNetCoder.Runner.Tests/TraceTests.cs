@@ -42,6 +42,8 @@ internal static partial class Harness
             f.GetProperty("vars").EnumerateArray().ToDictionary(v => v[0].GetString()!, v => v[1])));
 
     /// <summary>A variable's value as shown ("6", "\"hi\""), or "#id" for a reference.</summary>
+    private static string? Note(JsonElement step) => step.TryGetProperty("note", out var n) ? n.GetString() : null;
+
     private static string Shown(JsonElement value) =>
         value.GetProperty("k").GetString() == "r" ? "#" + value.GetProperty("id").GetInt32() : value.GetProperty("v").GetString()!;
 
@@ -106,15 +108,45 @@ internal static partial class Harness
             })),
             ("a variable is not shown before it is assigned", t => !Frames(t.Steps[0]).Single().Vars.ContainsKey("nums")),
             ("recursion shows Main > Fact > Fact > Fact", t => AnyStep(t, s => string.Join(">", Frames(s).Select(f => f.Func)) == "Main>Fact>Fact>Fact")),
-            ("Fact(3) returns 6", t => AnyStep(t, s => s.GetProperty("event").GetString() == "return" && s.GetProperty("note").GetString() == "returns 6")),
-            ("out counts the output so far", t => t.Steps.Last().GetProperty("out").GetInt32() == 2 && t.Steps.Select(s => s.GetProperty("out").GetInt32()).Zip(t.Steps.Skip(1).Select(s => s.GetProperty("out").GetInt32())).All(p => p.First <= p.Second)));
+            ("Fact(3) returns 6", t => AnyStep(t, s => s.GetProperty("event").GetString() == "return" && Note(s) == "returns 6")),
+            ("Main ends on its closing line, after all its output", t => t.Steps.Last() is var end && end.GetProperty("line").GetInt32() == 15
+                && end.GetProperty("event").GetString() == "return" && Shown(Frames(end).Single().Vars["total"]) == "6"),
+            ("out counts the output so far", t => t.Steps.Last().GetProperty("out").GetInt32() == 4 && t.Steps.Select(s => s.GetProperty("out").GetInt32()).Zip(t.Steps.Skip(1).Select(s => s.GetProperty("out").GetInt32())).All(p => p.First <= p.Second)));
 
         Check("C# trace: top-level statements and an embedded if",
             TraceRun("C# top-level trace", "csharp", "int a = 5;\nif (a > 3)\n    a++;\nConsole.WriteLine(a);\n"),
             ("output is unchanged", t => t.Out == "6\n"),
             ("lines 1, 2, 3 and 4 are steps", t => new[] { 1, 2, 3, 4 }.All(l => t.Steps.Any(s => s.GetProperty("line").GetInt32() == l))),
             ("a is 6 on line 4", t => AnyStep(t, s => s.GetProperty("line").GetInt32() == 4 && Shown(Frames(s).Last().Vars["a"]) == "6")),
-            ("args is not shown", t => !t.Steps.Any(s => Frames(s).Any(f => f.Vars.ContainsKey("args")))));
+            ("args is not shown", t => !t.Steps.Any(s => Frames(s).Any(f => f.Vars.ContainsKey("args")))),
+            ("the program ends on its last line, after it has run", t => t.Steps.Last() is var end && end.GetProperty("line").GetInt32() == 4
+                && Note(end) == "end" && end.GetProperty("out").GetInt32() == 2 && Shown(Frames(end).Single().Vars["a"]) == "6"));
+
+        Check("C# trace: a function with no value to return ends on a return step",
+            TraceRun("C# void trace", "csharp", """
+                int total = 0;
+                Bump(-1);
+                Bump(2);
+                Note("x");
+                Console.WriteLine(total);
+                static void Note(string s) => Console.Write(s);
+                void Bump(int by)
+                {
+                    if (by < 0) return;
+                    int next = total + by;
+                    total = next;
+                    void Unused() { }
+                }
+                """),
+            ("output is unchanged and it was traced", t => t.Out == "x2\n" && t.Note is null && t.HasTrace),
+            ("return; and the end of Bump are return steps, with next as it was left", t =>
+            {
+                var ends = t.Steps.Where(s => s.GetProperty("event").GetString() == "return" && Frames(s).Last().Func == "Bump").ToArray();
+                return ends.Length == 2 && ends[0].GetProperty("line").GetInt32() == 9 && ends[1].GetProperty("line").GetInt32() == 13
+                    && Shown(Frames(ends[1]).Last().Vars["next"]) == "2";
+            }),
+            ("an expression-bodied void method returns after its line", t => AnyStep(t, s => s.GetProperty("event").GetString() == "return" && Frames(s).Last().Func == "Note" && s.GetProperty("out").GetInt32() == 1)),
+            ("the program ends after its last line", t => Note(t.Steps.Last()) == "end" && t.Steps.Last().GetProperty("line").GetInt32() == 5 && t.Steps.Last().GetProperty("out").GetInt32() == 3));
 
         Check("C# trace: a class's fields and this",
             TraceRun("C# class trace", "csharp", """
@@ -195,7 +227,7 @@ internal static partial class Harness
                 && s.GetProperty("heap").GetProperty(v.GetProperty("id").GetInt32().ToString()).GetProperty("t").GetString() == "List(Of Integer)")),
             ("a variable is not shown before its Dim", t => !Frames(t.Steps[0]).Single().Vars.ContainsKey("total")),
             ("recursion shows Main > Fact > Fact", t => AnyStep(t, s => string.Join(">", Frames(s).Select(f => f.Func)) == "Main>Fact>Fact")),
-            ("Fact(3) returns 6", t => AnyStep(t, s => s.GetProperty("event").GetString() == "return" && s.GetProperty("note").GetString() == "returns 6")));
+            ("Fact(3) returns 6", t => AnyStep(t, s => s.GetProperty("event").GetString() == "return" && Note(s) == "returns 6")));
 
         Check("VB trace: a class with Me, a constructor and a property",
             TraceRun("VB class trace", "vb", """
@@ -226,7 +258,9 @@ internal static partial class Harness
                 """),
             ("output is unchanged", t => t.Out == "1\n" && t.Note is null),
             ("Inc's frame shows Me", t => AnyStep(t, s => Frames(s).Last() is var top && top.Func == "Inc" && top.Vars.ContainsKey("Me"))),
-            ("the property getter returns 1", t => AnyStep(t, s => s.GetProperty("event").GetString() == "return" && s.GetProperty("note").GetString() == "returns 1")));
+            ("Main ends on End Sub, after its output", t => t.Steps.Last() is var end && end.GetProperty("line").GetInt32() == 23
+                && end.GetProperty("event").GetString() == "return" && end.GetProperty("out").GetInt32() == 2 && Frames(end).Last().Vars.ContainsKey("c")),
+            ("the property getter returns 1", t => AnyStep(t, s => s.GetProperty("event").GetString() == "return" && Note(s) == "returns 1")));
 
         Check("VB trace: a program the rewrite cannot handle runs untraced, with a note",
             TraceRun("VB untraceable", "vb", "Module Program\n    Sub Main()\n        On Error Resume Next\n        Console.WriteLine(\"ok\")\n    End Sub\nEnd Module\n"),

@@ -12,6 +12,10 @@
  *   __McTrace.x(); }`, after `super(…)` / `this(…)` in a constructor;
  * - each `return e;` in a method: `return __McTrace.r(LINE, e);`, through a cast to the method's
  *   type when that is primitive, so the overload for it is chosen;
+ * - a function with no value to return gets a return step, `__McTrace.v(…)` with the same
+ *   variables as `l`, before each `return;` and at the end of its body (on the closing brace's
+ *   line), so the last line's output and changes are seen. At the end only where
+ *   `completesNormally` is sure the end is reachable: javac refuses an unreachable statement;
  * - each class and record: `implements __McFields` and two methods listing its fields, so the
  *   recorder can show an object without reflection (TeaVM has little);
  * - a single statement where a block could be (`if (a) b;`) gets braces, so it can be preceded.
@@ -206,8 +210,20 @@ class JavaInstrumenter {
     }
     this.insert(open, ` __McTrace.e(${JSON.stringify(name)}); try {`);
     this.statements(statements, fn, false);
+    if (!returnType) this.endStep(body, statements);
     this.insert(body.endIndex - 1, ` } finally { __McTrace.x(); } `);
     this.scopes.pop();
+  }
+
+  /**
+   * A step as a function with no value to return falls off its end, so the last line's effects
+   * (its output, a variable it changed) are seen. Only where the end is surely reachable: javac
+   * refuses an unreachable statement, which would cost the whole trace.
+   */
+  private endStep(body: Node, statements: Node[]): void {
+    const last = statements.filter((s) => s.type !== 'line_comment' && s.type !== 'block_comment').pop();
+    if (last && !completesNormally(last)) return;
+    this.insert(body.endIndex - 1, this.step(body.endPosition.row + 1, 'v'));
   }
 
   private lambda(node: Node): void {
@@ -223,7 +239,10 @@ class JavaInstrumenter {
       for (const p of params.namedChildren) if (p?.type === 'identifier') this.declare(p.text, null, true);
     } else this.parameters(params);
     this.insert(body.startIndex + 1, ` __McTrace.e("lambda"); try {`);
-    this.statements(body.namedChildren.filter((c): c is Node => !!c), { returnType: null, lambda: true }, false);
+    const statements = body.namedChildren.filter((c): c is Node => !!c);
+    this.statements(statements, { returnType: null, lambda: true }, false);
+    // A lambda returning a value cannot complete normally, so this adds nothing there.
+    this.endStep(body, statements);
     this.insert(body.endIndex - 1, ` } finally { __McTrace.x(); } `);
     this.scopes.pop();
   }
@@ -271,6 +290,9 @@ class JavaInstrumenter {
             this.insert(value.startIndex, `__McTrace.r(${row(s)}, ${cast}`);
             this.insert(value.endIndex, '))');
           }
+        } else {
+          // `return;` from a void method: a return step, as one that falls off its end gets.
+          this.insert(s.startIndex, this.step(row(s), 'v'));
         }
         return;
       }
@@ -444,11 +466,12 @@ class JavaInstrumenter {
     return found;
   }
 
-  private step(s: Node): string {
+  /** `l`: a step before the statement on this line; `v`: a function returning with no value. */
+  private step(s: Node | number, call: 'l' | 'v' = 'l'): string {
     const vars = this.visible();
     const names = vars.map((v) => JSON.stringify(v.prim ? `${v.name}:${v.prim}` : v.name)).join(', ');
     const values = vars.map((v) => v.name).join(', ');
-    return `__McTrace.l(${row(s)}, new String[]{${names}}, new Object[]{${values}}); `;
+    return `__McTrace.${call}(${typeof s === 'number' ? s : row(s)}, new String[]{${names}}, new Object[]{${values}}); `;
   }
 
   // ── Classes ────────────────────────────────────────────────────────────────
@@ -500,6 +523,72 @@ interface FnContext {
 
 function row(n: Node): number {
   return n.startPosition.row + 1;
+}
+
+/**
+ * Whether javac would say this statement can complete normally (JLS 14.22), answered `false`
+ * whenever it is not sure: a step after a statement that cannot is a compile error.
+ */
+export function completesNormally(s: Node): boolean {
+  const named = (n: Node | null) => n?.namedChildren.filter((c): c is Node => !!c && c.type !== 'line_comment' && c.type !== 'block_comment') ?? [];
+  // A loop condition javac might take for a constant `true`: absent, or anything but a plain comparison or call.
+  const endless = (cond: Node | null) => {
+    if (!cond) return true;
+    const text = cond.text.replace(/^\(|\)$/g, '').trim();
+    return text === 'true' || /^[A-Z_][A-Z0-9_]*$/.test(text) || /^\(*\s*true\b/.test(text);
+  };
+  switch (s.type) {
+    case 'expression_statement':
+    case 'local_variable_declaration':
+    case 'assert_statement':
+    case 'enhanced_for_statement':
+    case 'class_declaration':
+    case 'record_declaration':
+    case 'interface_declaration':
+    case 'enum_declaration':
+    case ';':
+      return true;
+    case 'block': {
+      const last = named(s).pop();
+      return !last || completesNormally(last);
+    }
+    case 'if_statement': {
+      const alt = s.childForFieldName('alternative');
+      if (!alt) return true;
+      const then = s.childForFieldName('consequence');
+      return (!!then && completesNormally(then)) || completesNormally(alt);
+    }
+    case 'while_statement':
+      return !endless(s.childForFieldName('condition'));
+    case 'for_statement':
+      return !endless(s.childForFieldName('condition'));
+    case 'do_statement': {
+      const body = s.childForFieldName('body');
+      return !endless(s.childForFieldName('condition')) && !!body && completesNormally(body) && !/\b(continue|break)\b/.test(body.text);
+    }
+    case 'synchronized_statement': {
+      const body = s.childForFieldName('body');
+      return !!body && completesNormally(body);
+    }
+    case 'try_statement':
+    case 'try_with_resources_statement': {
+      const fin = s.namedChildren.find((c) => c?.type === 'finally_clause');
+      if (fin) {
+        const block = fin.namedChildren.find((c) => c?.type === 'block');
+        if (!block || !completesNormally(block)) return false;
+      }
+      const body = s.childForFieldName('body');
+      if (body && completesNormally(body)) return true;
+      return s.namedChildren.some((c) => {
+        if (c?.type !== 'catch_clause') return false;
+        const b = c.childForFieldName('body');
+        return !!b && completesNormally(b);
+      });
+    }
+    default:
+      // return, throw, break, continue, yield, switch, labeled statements: not sure, or never.
+      return false;
+  }
 }
 
 function hasModifier(node: Node, word: string): boolean {
@@ -565,6 +654,16 @@ final class __McTrace {
         top.names = names;
         top.values = values;
         record(line, "line", null);
+    }
+
+    /** A function with no value to return, returning: its variables as they are now. */
+    public static void v(int line, String[] names, Object[] values) {
+        if (busy) return;
+        if (stack.isEmpty()) stack.add(new Frame("main"));
+        Frame top = stack.get(stack.size() - 1);
+        top.names = names;
+        top.values = values;
+        record(line, "return", null);
     }
 
     public static Object[] cat(Object[] a, Object[] b) {
