@@ -13,6 +13,9 @@
  *   variables are read afresh at every step and a change through a reference shows;
  * - each `return e;`: `return __mc::__r(LINE, e);` in a function with a declared type, or
  *   `__mc::__rv(LINE, x);` before `return x;` (which keeps the implicit move);
+ * - a return step with no value, `__mc::__x(…)` with the same variables as `__l`, before each bare
+ *   `return;` and at the end of each body (on its closing brace's line), so a function that falls
+ *   off its end (`main` without `return 0;` included) shows its last line's output and changes;
  * - each class and struct: a public `__mc_fields` listing its non-static fields, so the recorder
  *   can show an object;
  * - a single statement where a block could be (`if (a) b;`) gets braces, so it can be preceded.
@@ -192,6 +195,7 @@ class CppInstrumenter {
     if (!(name === 'main' && !inClass)) this.parameters(fdecl.childForFieldName('parameters'));
     this.insert(body.startIndex + 1, ` __mc::__F __mc_f(${JSON.stringify(name)});`);
     this.statements(body.namedChildren.filter((c): c is Node => !!c), { returns }, false);
+    this.insert(body.endIndex - 1, this.step(body.endPosition.row + 1, '__x'));
     this.scopes.pop();
   }
 
@@ -204,6 +208,7 @@ class CppInstrumenter {
     this.insert(body.startIndex + 1, ` __mc::__F __mc_f("lambda");`);
     // A lambda's type is deduced, and may be void: only `return x;` is noted.
     this.statements(body.namedChildren.filter((c): c is Node => !!c), { returns: 'note' }, false);
+    this.insert(body.endIndex - 1, this.step(body.endPosition.row + 1, '__x'));
     this.scopes.pop();
   }
 
@@ -243,7 +248,10 @@ class CppInstrumenter {
         return;
       case 'return_statement': {
         const value = s.namedChildren.find((c) => c && c.type !== 'comment');
-        if (!value) return;
+        if (!value) {
+          this.insert(s.startIndex, this.step(row(s), '__x'));
+          return;
+        }
         this.expression(value);
         if (value.type === 'identifier') {
           this.insert(s.startIndex, `__mc::__rv(${row(s)}, ${value.text}); `);
@@ -409,10 +417,11 @@ class CppInstrumenter {
     return [...found.values()];
   }
 
-  private step(s: Node): string {
+  /** `__l`: a step before the statement on this line; `__x`: returning with no value. */
+  private step(s: Node | number, call: '__l' | '__x' = '__l'): string {
     const vars = this.visible();
     const names = vars.map((v) => v.name).join(',');
-    return `__mc::__l(${row(s)}, "${names}"${vars.map((v) => `, ${v.expr}`).join('')}); `;
+    return `__mc::${call}(${typeof s === 'number' ? s : row(s)}, "${names}"${vars.map((v) => `, ${v.expr}`).join('')}); `;
   }
 
   // ── Classes ────────────────────────────────────────────────────────────────
@@ -1095,7 +1104,7 @@ inline void record(int line, const char* event, const W* note, const char* ret) 
 
 template<class T> void at(W& w, const void* p) { val(w, *static_cast<const T*>(p)); }
 
-template<class... T> void __l(int line, const char* names, const T&... v) {
+template<class... T> void frameStep(int line, const char* event, const char* names, const T&... v) {
   if (busy || depth == 0 || depth > frameCap) return;
   Frame& f = frames[depth - 1];
   const Slot s[] = { Slot{__builtin_addressof(v), &at<T>}..., Slot{nullptr, nullptr} };
@@ -1111,8 +1120,10 @@ template<class... T> void __l(int line, const char* names, const T&... v) {
     f.n = n;
     f.names = names;
   } else f.n = 0;
-  record(line, "line", nullptr, nullptr);
+  record(line, event, nullptr, nullptr);
 }
+template<class... T> void __l(int line, const char* names, const T&... v) { frameStep(line, "line", names, v...); }
+template<class... T> void __x(int line, const char* names, const T&... v) { frameStep(line, "return", names, v...); }
 
 template<class T> void retnote(int line, const T& v) {
   if (busy || depth == 0) return;

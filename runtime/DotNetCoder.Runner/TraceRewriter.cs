@@ -17,7 +17,11 @@ namespace DotNetCoder;
 ///   <c>Me</c> in a class's instance members);
 /// - around every function body, <c>Enter(name)</c> and a <c>try … finally Leave()</c>, so the
 ///   recorder keeps a call stack (expression-bodied members are turned into blocks for this);
-/// - every <c>return e</c> becomes <c>return Ret(line, e)</c>, which records the value returned.
+/// - every <c>return e</c> becomes <c>return Ret(line, e)</c>, which records the value returned;
+/// - a function with no value to return gets <c>Done(line, names, values)</c>, a return step with
+///   its variables as they are then, before each bare <c>return</c> / <c>Exit Sub</c> and at the end
+///   of its body (on the closing line), and top-level statements get one after the last of them, so
+///   the last line's output and changes are seen. One that cannot be reached is only a warning.
 ///
 /// <c>__MultiCoderTrace</c> is a small class added to the program as source (<see cref="CSharpHelper"/>,
 /// <see cref="VisualBasicHelper"/>). It reaches <see cref="TraceRecorder"/> through delegates kept in
@@ -40,11 +44,14 @@ internal static class TraceRewriter
             private static readonly global::System.Action<string> EnterHook = (global::System.Action<string>)global::System.AppContext.GetData("{{TraceRecorder.EnterKey}}");
             private static readonly global::System.Action LeaveHook = (global::System.Action)global::System.AppContext.GetData("{{TraceRecorder.LeaveKey}}");
             private static readonly global::System.Action<int, object> ReturnHook = (global::System.Action<int, object>)global::System.AppContext.GetData("{{TraceRecorder.ReturnKey}}");
+            private static readonly global::System.Action<int, string[], object[]> EndHook = (global::System.Action<int, string[], object[]>)global::System.AppContext.GetData("{{TraceRecorder.EndKey}}");
             public static void Line(int n) => LineHook(n, null, null);
             public static void Line(int n, string[] names, object[] values) => LineHook(n, names, values);
             public static void Enter(string f) => EnterHook(f);
             public static void Leave() => LeaveHook();
             public static T Ret<T>(int n, T v) { ReturnHook(n, v); return v; }
+            public static void Done(int n) => EndHook(n, null, null);
+            public static void Done(int n, string[] names, object[] values) => EndHook(n, names, values);
         }
         """;
 
@@ -54,6 +61,7 @@ internal static class TraceRewriter
             Private Shared ReadOnly EnterHook As Global.System.Action(Of String) = DirectCast(Global.System.AppContext.GetData("{{TraceRecorder.EnterKey}}"), Global.System.Action(Of String))
             Private Shared ReadOnly LeaveHook As Global.System.Action = DirectCast(Global.System.AppContext.GetData("{{TraceRecorder.LeaveKey}}"), Global.System.Action)
             Private Shared ReadOnly ReturnHook As Global.System.Action(Of Integer, Object) = DirectCast(Global.System.AppContext.GetData("{{TraceRecorder.ReturnKey}}"), Global.System.Action(Of Integer, Object))
+            Private Shared ReadOnly EndHook As Global.System.Action(Of Integer, String(), Object()) = DirectCast(Global.System.AppContext.GetData("{{TraceRecorder.EndKey}}"), Global.System.Action(Of Integer, String(), Object()))
             Public Shared Sub Line(n As Integer)
                 LineHook.Invoke(n, Nothing, Nothing)
             End Sub
@@ -70,6 +78,12 @@ internal static class TraceRewriter
                 ReturnHook.Invoke(n, v)
                 Return v
             End Function
+            Public Shared Sub Done(n As Integer)
+                EndHook.Invoke(n, Nothing, Nothing)
+            End Sub
+            Public Shared Sub Done(n As Integer, names As String(), values As Object())
+                EndHook.Invoke(n, names, values)
+            End Sub
         End Class
         """;
 
@@ -196,12 +210,33 @@ internal static class TraceRewriter
         {
             var unit = (CS.CompilationUnitSyntax)base.VisitCompilationUnit(node)!;
             var members = new List<CS.MemberDeclarationSyntax>();
+            var lastGlobal = -1;
+            for (var i = 0; i < node.Members.Count; i++) if (node.Members[i] is CS.GlobalStatementSyntax) lastGlobal = i;
             for (var i = 0; i < node.Members.Count; i++)
             {
                 if (node.Members[i] is CS.GlobalStatementSyntax g && TraceBefore(g.Statement) is { } trace) members.Add(CSF.GlobalStatement(trace));
                 members.Add(unit.Members[i]);
+                if (i == lastGlobal && ProgramEnd(node) is { } end) members.Add(CSF.GlobalStatement(end));
             }
             return unit.WithMembers(CSF.List(members));
+        }
+
+        /// <summary>After the last top-level statement: the program's end (line 0, its last step's).</summary>
+        private CS.StatementSyntax? ProgramEnd(CS.CompilationUnitSyntax node)
+        {
+            var statements = node.Members.OfType<CS.GlobalStatementSyntax>().Select(g => g.Statement).ToList();
+            var last = statements.LastOrDefault(s => s is not CS.LocalFunctionStatementSyntax);
+            if (last is null || TracedFunction(last.SpanStart) is not { } fn) return null;
+            return LineCall(0, Variables(last.Span.End, fn, last, atExit: true), "Done");
+        }
+
+        /// <summary>The end of a block body of a function with no value to return.</summary>
+        private CS.StatementSyntax BodyEnd(CS.BlockSyntax body, IMethodSymbol fn)
+        {
+            var last = body.Statements.LastOrDefault(s => s is not CS.LocalFunctionStatementSyntax);
+            var line = body.CloseBraceToken.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
+            // Looked up just after the last statement: the closing brace is outside the block's locals.
+            return LineCall(line, Variables(last?.Span.End ?? body.OpenBraceToken.Span.End, fn, last, atExit: true), "Done");
         }
 
         private CS.StatementSyntax? TraceBefore(CS.StatementSyntax s)
@@ -211,19 +246,20 @@ internal static class TraceRewriter
             return LineCall(LineOf(s), Variables(s.SpanStart, fn, s));
         }
 
-        private static CS.StatementSyntax LineCall(int line, List<(string Name, string Expr)> vars)
+        private static CS.StatementSyntax LineCall(int line, List<(string Name, string Expr)> vars, string call = "Line")
         {
             var text = vars.Count == 0
-                ? $"{T}.Line({line});"
-                : $"{T}.Line({line}, new string[] {{ {string.Join(", ", vars.Select(v => "\"" + v.Name + "\""))} }}, new object[] {{ {string.Join(", ", vars.Select(v => v.Expr))} }});";
+                ? $"{T}.{call}({line});"
+                : $"{T}.{call}({line}, new string[] {{ {string.Join(", ", vars.Select(v => "\"" + v.Name + "\""))} }}, new object[] {{ {string.Join(", ", vars.Select(v => v.Expr))} }});";
             return CSF.ParseStatement(text);
         }
 
         /// <summary>
         /// The function's own parameters and locals that may be read at this point (definitely
-        /// assigned on entry to <paramref name="statement"/>), parameters first.
+        /// assigned on entry to <paramref name="statement"/>, or on leaving it with
+        /// <paramref name="atExit"/>), parameters first.
         /// </summary>
-        private List<(string Name, string Expr)> Variables(int position, IMethodSymbol fn, CS.StatementSyntax? statement)
+        private List<(string Name, string Expr)> Variables(int position, IMethodSymbol fn, CS.StatementSyntax? statement, bool atExit = false)
         {
             var assigned = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
             var flowKnown = false;
@@ -235,6 +271,7 @@ internal static class TraceRewriter
                     if (flow is { Succeeded: true })
                     {
                         assigned.UnionWith(flow.DefinitelyAssignedOnEntry);
+                        if (atExit) assigned.UnionWith(flow.DefinitelyAssignedOnExit);
                         flowKnown = true;
                     }
                 }
@@ -270,7 +307,13 @@ internal static class TraceRewriter
         public override SyntaxNode? VisitReturnStatement(CS.ReturnStatementSyntax node)
         {
             var visited = (CS.ReturnStatementSyntax)base.VisitReturnStatement(node)!;
-            if (node.Expression is null || visited.Expression is null) return visited;
+            if (node.Expression is null)
+            {
+                // `return;`: a return step first, as one falling off the end gets.
+                if (TracedFunction(node.SpanStart) is not { } f || !f.ReturnsVoid) return visited;
+                return CSF.Block(LineCall(LineOf(node), Variables(node.SpanStart, f, node), "Done"), visited);
+            }
+            if (visited.Expression is null) return visited;
             if (TracedFunction(node.SpanStart) is not { } fn || IsTopLevel(fn)) return visited;
             if (fn.ReturnsVoid || fn.ReturnsByRef || fn.ReturnsByRefReadonly || !Boxable(fn.ReturnType)) return visited;
             return visited.WithExpression(RetCall(LineOf(node), visited.Expression, fn.ReturnType));
@@ -315,20 +358,31 @@ internal static class TraceRewriter
                 CS.LocalFunctionStatementSyntax f => f.ExpressionBody,
                 _ => null,
             };
+            var originalBlock = original switch
+            {
+                CS.AnonymousFunctionExpressionSyntax l => l.Block,
+                CS.BaseMethodDeclarationSyntax m => m.Body,
+                CS.AccessorDeclarationSyntax a => a.Body,
+                CS.LocalFunctionStatementSyntax f => f.Body,
+                _ => null,
+            };
+            // A function with no value to return gets a return step at the end of its body.
+            SyntaxList<CS.StatementSyntax> Ended(SyntaxList<CS.StatementSyntax> statements) =>
+                fn.ReturnsVoid && originalBlock is not null ? statements.Add(BodyEnd(originalBlock, fn)) : statements;
             switch (visited)
             {
                 case CS.AnonymousFunctionExpressionSyntax lambda when lambda.Block is { } block:
-                    return lambda.WithBlock(Framed(name, block.Statements));
+                    return lambda.WithBlock(Framed(name, Ended(block.Statements)));
                 case CS.BaseMethodDeclarationSyntax m when m.Body is { } body:
-                    return m.WithBody(Framed(name, body.Statements));
+                    return m.WithBody(Framed(name, Ended(body.Statements)));
                 case CS.BaseMethodDeclarationSyntax m when m.ExpressionBody is { } e && originalBody is not null:
                     return m.WithExpressionBody(null).WithSemicolonToken(default).WithBody(Framed(name, FromExpression(originalBody.Expression, e.Expression, fn)));
                 case CS.AccessorDeclarationSyntax a when a.Body is { } body:
-                    return a.WithBody(Framed(name, body.Statements));
+                    return a.WithBody(Framed(name, Ended(body.Statements)));
                 case CS.AccessorDeclarationSyntax a when a.ExpressionBody is { } e && originalBody is not null:
                     return a.WithExpressionBody(null).WithSemicolonToken(default).WithBody(Framed(name, FromExpression(originalBody.Expression, e.Expression, fn)));
                 case CS.LocalFunctionStatementSyntax f when f.Body is { } body:
-                    return f.WithBody(Framed(name, body.Statements));
+                    return f.WithBody(Framed(name, Ended(body.Statements)));
                 case CS.LocalFunctionStatementSyntax f when f.ExpressionBody is { } e && originalBody is not null:
                     return f.WithExpressionBody(null).WithSemicolonToken(default).WithBody(Framed(name, FromExpression(originalBody.Expression, e.Expression, fn)));
             }
@@ -344,7 +398,10 @@ internal static class TraceRewriter
             else if (fn.ReturnsVoid) statement = CSF.ExpressionStatement(visited);
             else if (fn.ReturnsByRef || fn.ReturnsByRefReadonly || !Boxable(fn.ReturnType)) statement = CSF.ReturnStatement(visited);
             else statement = CSF.ReturnStatement(RetCall(line, visited, fn.ReturnType));
-            return CSF.List(new[] { LineCall(line, Variables(original.SpanStart, fn, null)), statement });
+            var vars = Variables(original.SpanStart, fn, null);
+            return fn.ReturnsVoid && visited is not CS.ThrowExpressionSyntax
+                ? CSF.List(new[] { LineCall(line, vars), statement, LineCall(line, vars, "Done") })
+                : CSF.List(new[] { LineCall(line, vars), statement });
         }
 
         private static CS.BlockSyntax Framed(string name, SyntaxList<CS.StatementSyntax> statements) =>
@@ -390,6 +447,7 @@ internal static class TraceRewriter
                 var visited = VisitListElement(item);
                 if (visited is null) continue;
                 if (TraceBefore((VB.StatementSyntax)(SyntaxNode)item) is { } trace) result.Add((TNode)(SyntaxNode)trace);
+                if (EarlyEnd((VB.StatementSyntax)(SyntaxNode)item) is { } end) result.Add((TNode)(SyntaxNode)end);
                 result.Add(visited);
             }
             return VBF.List(result);
@@ -417,11 +475,21 @@ internal static class TraceRewriter
             return LineCall(LineOf(s), Variables(s.SpanStart, fn));
         }
 
-        private static VB.StatementSyntax LineCall(int line, List<(string Name, string Expr)> vars)
+        /// <summary><c>Return</c> or <c>Exit Sub</c> from a Sub: a return step first.</summary>
+        private VB.StatementSyntax? EarlyEnd(VB.StatementSyntax s)
+        {
+            var leaves = s is VB.ReturnStatementSyntax { Expression: null }
+                || s.IsKind(Microsoft.CodeAnalysis.VisualBasic.SyntaxKind.ExitSubStatement)
+                || s.IsKind(Microsoft.CodeAnalysis.VisualBasic.SyntaxKind.ExitPropertyStatement);
+            if (!leaves || TracedFunction(s.SpanStart) is not { } fn || !fn.ReturnsVoid) return null;
+            return LineCall(LineOf(s), Variables(s.SpanStart, fn), "Done");
+        }
+
+        private static VB.StatementSyntax LineCall(int line, List<(string Name, string Expr)> vars, string call = "Line")
         {
             var text = vars.Count == 0
-                ? $"{T}.Line({line})"
-                : $"{T}.Line({line}, New String() {{{string.Join(", ", vars.Select(v => "\"" + v.Name + "\""))}}}, New Object() {{{string.Join(", ", vars.Select(v => v.Expr))}}})";
+                ? $"{T}.{call}({line})"
+                : $"{T}.{call}({line}, New String() {{{string.Join(", ", vars.Select(v => "\"" + v.Name + "\""))}}}, New Object() {{{string.Join(", ", vars.Select(v => v.Expr))}}})";
             return VBF.ParseExecutableStatement(text);
         }
 
@@ -480,6 +548,9 @@ internal static class TraceRewriter
             var statements = block.Statements;
             var leading = statements.TakeWhile(IsConstructorCall).ToList();
             var body = statements.Skip(leading.Count).ToList();
+            // A Sub (or a setter, a constructor) gets a return step at its end.
+            if (fn.ReturnsVoid)
+                body.Add(LineCall(LineOf(original.EndBlockStatement), Variables(original.EndBlockStatement.SpanStart, fn), "Done"));
             var tryBlock = ((VB.TryBlockSyntax)VBF.ParseExecutableStatement($"Try\nFinally\n{T}.Leave()\nEnd Try\n"))
                 .WithStatements(VBF.List(body));
             var framed = new List<VB.StatementSyntax>(leading)

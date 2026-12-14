@@ -98,7 +98,10 @@ describe.skipIf(!hasJdk)('Java trace under a desktop JDK', () => {
       'class Main {\n  public static void main(String[] args) {\n    int a = 1;\n    int b;\n    b = 2;\n    a = a + b;\n    System.out.println(a);\n  }\n}\n',
     );
     expect(stdout.trim()).toBe('3');
-    expect(steps.map((s) => s.line)).toEqual([3, 4, 5, 6, 7]);
+    // The last step is main returning, on its closing brace, after line 7 has printed.
+    expect(steps.map((s) => s.line)).toEqual([3, 4, 5, 6, 7, 8]);
+    expect(steps[5]!.event).toBe('return');
+    expect(varsAt(steps[5]!)).toMatchObject({ a: '3', b: '2' });
     expect(varsAt(steps[1]!)).toEqual({ a: '1' });
     // b is read only once `b = 2;` has run.
     expect(varsAt(steps[3]!)).toMatchObject({ a: '1', b: '2' });
@@ -115,7 +118,7 @@ describe.skipIf(!hasJdk)('Java trace under a desktop JDK', () => {
     const inner = steps.find((s) => s.frames.length === 4)!;
     expect(inner.frames.map((f) => f.func)).toEqual(['main', 'fact', 'fact', 'fact']);
     const returns = steps.filter((s) => s.event === 'return').map((s) => s.note);
-    expect(returns).toEqual(['returns 1', 'returns 2', 'returns 6']);
+    expect(returns).toEqual(['returns 1', 'returns 2', 'returns 6', undefined]);
     expect(varsAt(steps[steps.length - 1]!)).toMatchObject({ f: '6' });
   });
 
@@ -191,6 +194,59 @@ describe.skipIf(!hasJdk)('Java trace under a desktop JDK', () => {
     expect(steps.some((s) => s.line === 14 && top(s).vars.some(([n]) => n === 't'))).toBe(true);
     const area = steps.find((s) => top(s).func === 'area' && s.event === 'return')!;
     expect(area.note).toBe('returns 4.0');
+  });
+
+  it('ends a function with no value on a return step that sees its last line', () => {
+    const { steps, stdout } = trace(
+      [
+        'class Main {',
+        '  static int count;',
+        '  static void bump(int by) {',
+        '    if (by < 0) return;',
+        '    count += by;',
+        '  }',
+        '  public static void main(String[] args) {',
+        '    int n = 1;',
+        '    bump(-1);',
+        '    bump(2);',
+        '    Runnable r = () -> { int k = 5; k++; };',
+        '    r.run();',
+        '    n++;',
+        '  }',
+        '}',
+      ].join('\n'),
+    );
+    expect(stdout).toBe('');
+    const returns = steps.filter((s) => s.event === 'return');
+    // `return;` on line 4, bump falling off its end (line 6), the lambda's end, then main's.
+    expect(returns.map((s) => [s.line, top(s).func])).toEqual([
+      [4, 'bump'],
+      [6, 'bump'],
+      [11, 'lambda'],
+      [14, 'main'],
+    ]);
+    expect(varsAt(returns[2]!)).toMatchObject({ k: '6' });
+    expect(varsAt(returns[3]!)).toMatchObject({ n: '2' });
+    expect(steps[steps.length - 1]).toBe(returns[3]);
+  });
+
+  it('adds no return step where javac would call it unreachable', () => {
+    // Each of these ends where javac allows no statement after: the trace must still compile.
+    const endings = [
+      'while (true) { if (x > 3) return; x++; }',
+      'for (;;) { x++; if (x > 3) break; }',
+      'do { x++; } while (x < 3);',
+      'if (x > 0) { return; } else { throw new RuntimeException("no"); }',
+      'try { x++; return; } finally { x++; }',
+      'switch (x) { case 1: return; default: return; }',
+      'outer: while (x < 3) { x++; }',
+      'synchronized (Main.class) { x++; }',
+      'try { x++; } catch (RuntimeException e) { return; }',
+    ];
+    const methods = endings.map((end, i) => `  static void m${i}() {\n    int x = 1;\n    ${end}\n  }`).join('\n');
+    const calls = endings.map((_, i) => `m${i}();`).join(' ');
+    const { steps } = trace(`class Main {\n${methods}\n  public static void main(String[] args) {\n    ${calls}\n  }\n}\n`);
+    expect(steps[steps.length - 1]!.event).toBe('return');
   });
 
   it('stops an endless loop at the step limit', () => {

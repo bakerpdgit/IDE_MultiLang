@@ -206,6 +206,36 @@ int main() {
     expect(returns).toEqual(['returns 1', 'returns 2', 'returns 6', 'returns 24', 'returns 0']);
   });
 
+  it('ends a function with no value on a return step that sees its last line', async () => {
+    const { steps, out } = await trace(`#include <iostream>
+using namespace std;
+int total = 0;
+void bump(int by) {
+  if (by < 0) return;
+  int next = total + by;
+  total = next;
+}
+int main() {
+  int n = 1;
+  bump(-1);
+  bump(2);
+  n++;
+  cout << n << endl;
+}
+`);
+    expect(out).toBe('2\n');
+    const returns = steps.filter((s) => s.event === 'return');
+    // `return;` on line 5, bump falling off its end (line 8), then main falling off its end.
+    expect(returns.map((s) => [s.line, s.frames.at(-1)!.func])).toEqual([
+      [5, 'bump'],
+      [8, 'bump'],
+      [15, 'main'],
+    ]);
+    expect(vars(returns[1]!)).toMatchObject({ by: '2', next: '2' });
+    expect(vars(returns[2]!)).toMatchObject({ n: '2' });
+    expect(steps.at(-1)).toBe(returns[2]);
+  });
+
   it('shows containers, structs, pointers and references', async () => {
     const { steps } = await trace(`#include <vector>
 #include <map>

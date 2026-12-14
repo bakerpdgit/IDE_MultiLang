@@ -8,7 +8,7 @@ function trace(code: string) {
   const tracer = new JsTracer(5000, () => 0);
   const api = tracer.api();
   const src = instrumentJs(code);
-  new Function('__t', '__enter', '__exit', '__r', src)(api.__t, api.__enter, api.__exit, api.__r);
+  new Function('__t', '__enter', '__exit', '__r', '__v', src)(api.__t, api.__enter, api.__exit, api.__r, api.__v);
   return tracer.data().steps;
 }
 
@@ -19,9 +19,12 @@ const varsAt = (step: { frames: { func: string; vars: [string, Value][] }[] }) =
 describe('JS trace instrumentation', () => {
   it('keeps line numbers and records each statement with the variables in scope', () => {
     const steps = trace('let a = 1;\nlet b = 2;\na = a + b;\n');
-    expect(steps.map((s) => s.line)).toEqual([1, 2, 3]);
+    // The last step is the program's end, on its last line, after that line has run.
+    expect(steps.map((s) => s.line)).toEqual([1, 2, 3, 3]);
     // Before line 3 runs, a is 1 and b is 2; b was not yet initialised at line 1.
     expect(varsAt(steps[2]!)).toMatchObject({ a: '1', b: '2' });
+    expect(steps[3]).toMatchObject({ event: 'return', note: 'end' });
+    expect(varsAt(steps[3]!)).toMatchObject({ a: '3' });
   });
 
   it('gives each call a frame and notes what it returns', () => {
@@ -35,9 +38,23 @@ describe('JS trace instrumentation', () => {
 
   it('handles arrow functions with expression bodies and loops', () => {
     const steps = trace('const add = (x, y) => x + y;\nlet t = 0;\nfor (let i = 0; i < 3; i++) {\n  t = add(t, i);\n}\n');
-    const line4 = steps.filter((s) => s.line === 4);
+    const line4 = steps.filter((s) => s.line === 4 && s.event === 'line');
     expect(line4).toHaveLength(3);
     expect(steps.some((s) => s.event === 'return' && s.note === 'returns 3')).toBe(true);
+  });
+
+  it('ends a function with no value on a return step that sees its last line', () => {
+    const steps = trace(
+      ['let count = 0;', 'function bump(by) {', '  if (by < 0) return;', '  let next = count + by;', '  count = next;', '}', 'bump(-1);', 'bump(2); // done'].join('\n'),
+    );
+    const returns = steps.filter((s) => s.event === 'return');
+    expect(returns.map((s) => [s.line, s.frames[s.frames.length - 1]!.func, s.note])).toEqual([
+      [3, 'bump', undefined],
+      [6, 'bump', undefined],
+      [8, 'Global', 'end'],
+    ]);
+    expect(varsAt(returns[1]!)).toMatchObject({ by: '2', next: '2' });
+    expect(varsAt(returns[2]!)).toMatchObject({ count: '2' });
   });
 
   it('shares one heap object between two names', () => {
