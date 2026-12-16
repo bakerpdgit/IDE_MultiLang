@@ -72,4 +72,6 @@ export const SETTINGS = {
   echo: 'ui:echo',
   theme: 'ui:theme',
   traceToolbar: 'ui:traceToolbar',
+  /** The output column's share of the width beside a trace (0.15–0.75). */
+  traceOutput: 'ui:traceOutput',
 } as const;

@@ -396,28 +396,28 @@
 }
 .mlide-out-body-trace {
   display: grid;
-  grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) 6px minmax(0, var(--mlide-out-w, 36%));
 }
 .mlide-out-body-trace .mlide-trace {
-  order: -1;
+  order: 1;
+}
+.mlide-out-body-trace .mlide-vsplit {
+  order: 2;
 }
 .mlide-out-body-trace .mlide-output {
-  border-left: 1px solid var(--mlide-border);
-  padding-top: 0;
+  order: 3;
+  /* Long lines scroll sideways here rather than wrapping in a narrow column. */
+  white-space: pre;
 }
-.mlide-out-body-trace .mlide-output::before {
-  content: 'Output at this step';
-  display: block;
-  position: sticky;
-  top: 0;
-  margin: 0 -10px 6px;
-  padding: 7px 10px 5px;
-  font: 600 11px/1.3 var(--mlide-font);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--mlide-muted);
-  background: var(--mlide-editor-bg);
-  border-bottom: 1px solid var(--mlide-border);
+.mlide-vsplit {
+  cursor: col-resize;
+  touch-action: none;
+  background: linear-gradient(90deg, transparent 2.5px, var(--mlide-border) 2.5px, var(--mlide-border) 3.5px, transparent 3.5px);
+}
+.mlide-vsplit:hover,
+.mlide-vsplit:focus-visible {
+  background-color: var(--mlide-selection);
+  outline: none;
 }
 .mlide-out-body > .mlide-trace {
   flex: 1;
@@ -1087,8 +1087,10 @@
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: 1.6fr 1fr;
   }
+  .mlide-out-body-trace .mlide-vsplit {
+    display: none;
+  }
   .mlide-out-body-trace .mlide-output {
-    border-left: none;
     border-top: 1px solid var(--mlide-border);
   }
 }

@@ -156,6 +156,8 @@ class Ide {
   /** The status line's text, without its "(see errors)". */
   private statusText = '';
   private outBody: HTMLElement;
+  /** The divider between a trace and the output beside it. */
+  private outSplit: HTMLElement;
   private store: Promise<Store>;
   private k: ReturnType<typeof keys>;
   private persist: boolean;
@@ -229,10 +231,13 @@ class Ide {
     this.trace.onStep = (step) => {
       this.editor.traceLine(step ? step.line : null);
       this.output.showUpTo(step ? step.out : null);
+      this.layoutTrace();
       this.updateToolbar();
     };
     this.trace.onFrameLine = (line) => this.editor.traceLine(line ?? this.trace.steps?.raw(this.trace.index).line ?? null);
-    this.outBody = h('div', { class: 'mlide-out-body' }, this.output.el, this.trace.el, this.errors.el);
+    this.outSplit = h('div', { class: 'mlide-vsplit', role: 'separator', 'aria-orientation': 'vertical', 'aria-label': 'Resize the output beside the trace', tabindex: '0', hidden: true });
+    this.outBody = h('div', { class: 'mlide-out-body' }, this.output.el, this.trace.el, this.outSplit, this.errors.el);
+    this.makeOutputSplitter();
     const copyBtn = h('button', { class: 'mlide-btn mlide-btn-small', title: 'Copy the output (or the errors, on the Errors tab)', onclick: () => void navigator.clipboard?.writeText(this.tab === 'errors' ? this.errors.text(true) : this.output.text()).then(() => flash(copyBtn, 'Copied'), () => flash(copyBtn, 'Copy failed')) }, 'Copy');
 
     const features = opts.features ?? {};
@@ -316,7 +321,7 @@ class Ide {
 
   private async restore() {
     const s = await this.store;
-    const [savedLang, savedInput, kept, filesOn, traceOn, echoOn, toolbarAt] = await Promise.all([
+    const [savedLang, savedInput, kept, filesOn, traceOn, echoOn, toolbarAt, outShare] = await Promise.all([
       s.get<string>(this.k.lang),
       s.get<string>(this.k.input),
       s.get<{ name: string; data: Uint8Array }[]>(this.k.files),
@@ -324,7 +329,9 @@ class Ide {
       s.get<boolean>(SETTINGS.trace),
       s.get<boolean>(SETTINGS.echo),
       s.get<ToolbarPosition>(SETTINGS.traceToolbar),
+      s.get<number>(SETTINGS.traceOutput),
     ]);
+    if (typeof outShare === 'number') this.setOutputShare(outShare);
     if (toolbarAt && typeof toolbarAt.x === 'number' && typeof toolbarAt.y === 'number') this.toolbar.setPosition(toolbarAt);
     if (!this.opts.language && savedLang && this.langs.some((l) => l.id === savedLang)) this.lang = language(savedLang);
     this.select.value = this.lang.id;
@@ -608,15 +615,63 @@ class Ide {
       btn.setAttribute('aria-selected', String(on));
     }
     const trace = tab === 'trace';
-    // Beside a trace, the output as it stood at that step; a trace in which nothing is printed
-    // (an error after the last step is on the Errors tab) gets the whole width instead.
-    const steps = this.trace.steps;
-    const beside = trace && !!steps && steps.length > 0 && steps.raw(steps.length - 1).out > 0;
     this.trace.el.hidden = !trace;
-    this.output.el.hidden = tab === 'errors' || (trace && !beside);
     this.errors.el.hidden = tab !== 'errors';
-    this.outBody.classList.toggle('mlide-out-body-trace', beside);
+    this.layoutTrace();
     if (trace) this.trace.refresh();
+  }
+
+  /**
+   * Beside a trace, the output as it stood at that step: the trace has the whole width until the
+   * step that first prints, then the output column comes out from the right.
+   */
+  private layoutTrace() {
+    const trace = this.tab === 'trace' && this.trace.hasSteps;
+    const steps = this.trace.steps;
+    const beside = trace && !!steps && steps.raw(this.trace.index).out > 0;
+    const wasHidden = this.output.el.hidden;
+    this.output.el.hidden = this.tab === 'errors' || (trace && !beside);
+    if (wasHidden && !this.output.el.hidden) this.output.el.scrollTop = this.output.el.scrollHeight;
+    this.outSplit.hidden = !beside;
+    this.outBody.classList.toggle('mlide-out-body-trace', beside);
+  }
+
+  /** The output column's share of the width beside a trace. */
+  private setOutputShare(share: number) {
+    const f = Math.min(0.75, Math.max(0.15, share));
+    this.outBody.style.setProperty('--mlide-out-w', `${(f * 100).toFixed(1)}%`);
+    return f;
+  }
+
+  private makeOutputSplitter() {
+    const handle = this.outSplit;
+    const shareAt = (clientX: number) => {
+      const box = this.outBody.getBoundingClientRect();
+      return box.width ? (box.right - clientX) / box.width : 0.36;
+    };
+    const move = (e: PointerEvent) => this.setOutputShare(shareAt(e.clientX));
+    handle.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      handle.setPointerCapture(e.pointerId);
+      handle.addEventListener('pointermove', move);
+      handle.addEventListener(
+        'pointerup',
+        (u) => {
+          handle.removeEventListener('pointermove', move);
+          void this.saveSetting(SETTINGS.traceOutput, this.setOutputShare(shareAt(u.clientX)));
+        },
+        { once: true },
+      );
+    });
+    handle.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      e.preventDefault();
+      e.stopPropagation();
+      const out = this.output.el.getBoundingClientRect().width;
+      const box = this.outBody.getBoundingClientRect().width || 1;
+      void this.saveSetting(SETTINGS.traceOutput, this.setOutputShare((out + (e.key === 'ArrowLeft' ? 24 : -24)) / box));
+    });
   }
 
   private clearTrace() {
