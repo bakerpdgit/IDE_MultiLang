@@ -51,6 +51,11 @@ export interface IdeOptions {
   traceMaxSteps?: number;
   /** Turn features off for a simpler embed. */
   features?: { files?: boolean; trace?: boolean };
+  /**
+   * Whether the output pane shows each input line as the program reads it (the Echo input switch).
+   * Set, it overrides the user's saved choice when the IDE loads. Display only: `stdout` never holds echoes.
+   */
+  echo?: boolean;
   onChange?: (state: { language: LangId; code: string }) => void;
   onRunComplete?: (result: RunResult) => void;
 }
@@ -64,7 +69,14 @@ export interface RunResult {
   reason?: RunOutcome['reason'];
   /** How the run ended, in words (as the status line shows it). */
   summary: string;
+  /** Everything the output pane shows: printed output, errors, echoed input and the IDE's own notes. */
   output: string;
+  /**
+   * Only what the program wrote to standard output, whatever the Echo switch says: no echoed input,
+   * no stderr, no compile errors, no "[Finished in …]". Cut short with the output if the run hit
+   * the output limit (`ended: 'limit'`).
+   */
+  stdout: string;
   ms: number;
 }
 
@@ -183,7 +195,7 @@ class Ide {
     this.traceSwitch = toggle('Trace', 'Record every step of the next run, to replay its variables afterwards', (on) => void this.saveSetting(SETTINGS.trace, on));
     this.filesSwitch = toggle('Data files', 'Show the data files panel', (on) => this.showFiles(on));
     this.echoSwitch = toggle('Echo input', 'Show each line the program reads, as if it had been typed', (on) => void this.saveSetting(SETTINGS.echo, on));
-    this.echoSwitch.input.checked = true;
+    this.echoSwitch.input.checked = opts.echo ?? true;
 
     // ── editor and files ──
     const editorBox = h('div', { class: 'mlide-editor' });
@@ -315,7 +327,7 @@ class Ide {
       this.showFiles(true);
     }
     this.traceSwitch.input.checked = !!traceOn;
-    if (echoOn !== undefined) this.echoSwitch.input.checked = echoOn;
+    if (echoOn !== undefined && this.opts.echo === undefined) this.echoSwitch.input.checked = echoOn;
     await this.loadCode(this.lang);
   }
 
@@ -404,12 +416,16 @@ class Ide {
     const breakpoints = wantTrace ? this.editor.breakpoints : [];
     const started = performance.now();
     let recorded: TraceStore | null = null;
+    const stdout: string[] = [];
     const outcome = await this.host.run(
       { lang: lang.id, code: this.editor.code, input: this.input.value, files: this.files.forRun(), trace: wantTrace, traceMaxSteps: this.traceMax, breakpoints, echo: this.echoSwitch.input.checked },
       {
         onMessage: (m) => {
           switch (m.type) {
             case 'out':
+              stdout.push(m.s);
+              this.output.append(m.type, m.s);
+              break;
             case 'err':
             case 'echo':
             case 'info':
@@ -453,7 +469,7 @@ class Ide {
     if (traceRec && traceRec.length) this.enterTrace(traceRec, breakpoints);
     else if (wantTrace && breakpoints.length && !outcome.ended && outcome.reason?.kind !== 'compile')
       this.output.append('info', `[No breakpoint was reached (line${breakpoints.length === 1 ? '' : 's'} ${breakpoints.join(', ')}), so nothing was recorded.]\n`);
-    const result: RunResult = { language: lang.id, exitCode: outcome.exitCode, ended: outcome.ended, reason: outcome.reason, summary: ending.text, output: this.output.text(), ms };
+    const result: RunResult = { language: lang.id, exitCode: outcome.exitCode, ended: outcome.ended, reason: outcome.reason, summary: ending.text, output: this.output.text(), stdout: stdout.join(''), ms };
     this.opts.onRunComplete?.(result);
     return result;
   }

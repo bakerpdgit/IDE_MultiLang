@@ -31,7 +31,7 @@ test('the embed bundle runs Python and Java from another site', async ({ page })
 <body><div id="ide" style="height:600px"></div>
 <script type="module">
   import { mountIDE } from '${SITE}embed/multicoder.js';
-  window.ide = mountIDE(document.getElementById('ide'), { problemId: 'embed-test', languages: ['python', 'java'], persist: false, input: '20\\n22\\n' });
+  window.ide = mountIDE(document.getElementById('ide'), { problemId: 'embed-test', languages: ['python', 'java'], persist: false, input: '20\\n22\\n', echo: false });
 </script></body></html>`,
     }),
   );
@@ -40,12 +40,16 @@ test('the embed bundle runs Python and Java from another site', async ({ page })
   await page.waitForFunction(() => 'ide' in window);
   await expect(page.getByRole('combobox', { name: 'Language' }).locator('option')).toHaveCount(2);
   const py = await page.evaluate(async () => {
-    const ide = (window as unknown as { ide: { setLanguage(l: string): Promise<void>; setCode(c: string): void; run(): Promise<{ exitCode: number; output: string }> } }).ide;
+    const ide = (window as unknown as { ide: { setLanguage(l: string): Promise<void>; setCode(c: string): void; run(): Promise<{ exitCode: number; output: string; stdout: string }> } }).ide;
     await ide.setLanguage('python');
     ide.setCode('print(int(input()) + int(input()))\n');
     return ide.run();
   });
   expect(py.output).toContain('42');
+  // stdout is the printed output alone: no echoed input, no "[Finished in …]".
+  expect(py.stdout).toBe('42\n');
+  // echo: false turns the Echo input switch off, whatever was saved.
+  await expect(page.getByRole('switch', { name: 'Echo input' })).not.toBeChecked();
   // turtle loads the tkinter chunk in the worker, from the bundle's own site, and draws in the page.
   const turtle = await page.evaluate(async () => {
     const ide = (window as unknown as { ide: { setCode(c: string): void; run(): Promise<{ exitCode: number; output: string }> } }).ide;
