@@ -141,7 +141,13 @@ describe('trace deltas', () => {
 
 describe('why a run ended', () => {
   it('says what happened rather than an exit code', () => {
-    expect(describeEnding({ exitCode: 0, reason: { kind: 'ok' } }, '12 ms')).toEqual({ text: 'Finished in 12 ms', ok: true });
+    expect(describeEnding({ exitCode: 0, reason: { kind: 'ok' } }, '12 ms')).toEqual({ text: 'Finished in 12 ms', full: 'Finished in 12 ms', ok: true, error: false });
+    const long = 'x'.repeat(120);
+    const e = describeEnding({ exitCode: 1, reason: { kind: 'exception', name: 'ValueError', message: long, line: 2 } }, '1 s');
+    expect(e.text.length).toBeLessThan(e.full.length);
+    expect(e.full).toContain(long);
+    expect(e.error).toBe(true);
+    expect(describeEnding({ exitCode: 0, ended: 'stopped' }, '1 s').error).toBe(false);
     expect(describeEnding({ exitCode: 1, reason: { kind: 'exception', name: 'ZeroDivisionError', message: 'division by zero', line: 5 } }, '0.4 s').text).toBe('Error on line 5: ZeroDivisionError (division by zero) · 0.4 s');
     expect(describeEnding({ exitCode: 1, reason: { kind: 'compile', errors: 2, line: 3 } }, '1 s').text).toBe('Did not compile: 2 errors (the first on line 3)');
     expect(describeEnding({ exitCode: 3, reason: { kind: 'exit', code: 3 } }, '1 s').text).toContain('exit code 3');

@@ -50,7 +50,7 @@ for (const [lang, code, bp, caller] of programs) {
     // Opens at the breakpoint, with n = 0 (the first call).
     expect(await markedLine(page)).toBe(bp);
     // Continue: the breakpoint again, on the next call.
-    await tb(page, 'Continue to the next breakpoint').click();
+    await tb(page, 'Continue').click();
     expect(await markedLine(page)).toBe(bp);
     // Step out: back in the caller, in its loop (where it lands depends on how the language steps a loop).
     await tb(page, 'Step out').click();
@@ -60,7 +60,7 @@ for (const [lang, code, bp, caller] of programs) {
     // Variables: the locals of the running function.
     await page.getByRole('tab', { name: 'Variables' }).click();
     await expect(page.locator('.mlide-insp')).toBeVisible();
-    await tb(page, 'Continue to the next breakpoint').click();
+    await tb(page, 'Continue').click();
     expect(await markedLine(page)).toBe(bp);
     await expect(page.getByRole('tree', { name: 'Local variables' })).toContainText(/n\s*=\s*2/);
     // Exit: back to editing, no line, no toolbar.
@@ -92,6 +92,29 @@ test('a stopped endless loop is still replayed, and says why it ended', async ({
   await page.getByRole('slider', { name: 'Trace step' }).focus();
   await page.keyboard.press('Escape');
   await expect(toolbar(page)).toBeHidden();
+  expect(errors).toEqual([]);
+});
+
+test('an error is kept in full on the Errors tab, whichever trace step is shown', async ({ page }) => {
+  const errors = watchForErrors(page);
+  await openFresh(page);
+  await setCode(page, 'python', 'x = 103\nresults = []\nwhile x > 100:\n    z = [x, x, 2 * x]\n    results.append()\n    x -= 1\n');
+  await page.evaluate(() => (window as unknown as { multicoder: Handle }).multicoder.setBreakpoints([5]));
+  await runAndWait(page);
+  await expect(toolbar(page)).toBeVisible();
+  // The replay opens at the breakpoint, before the error: the Errors tab still has all of it.
+  await expect(page.locator('.mlide-status-more')).toHaveText('(see errors)');
+  await page.locator('.mlide-status-more').click();
+  await expect(page.getByRole('tab', { name: 'Errors' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.mlide-errors')).toContainText('TypeError: list.append() takes exactly one argument (0 given)');
+  await tb(page, 'Last step').click();
+  await tb(page, 'First step').click();
+  await expect(page.locator('.mlide-errors')).toContainText('Traceback');
+  // A run without an error has no Errors tab.
+  await tb(page, 'Exit').click();
+  await setCode(page, 'python', 'print(1)\n');
+  await runAndWait(page);
+  await expect(page.getByRole('tab', { name: 'Errors' })).toBeHidden();
   expect(errors).toEqual([]);
 });
 

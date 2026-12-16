@@ -127,6 +127,8 @@ class Ide {
   private editor: CodeEditor;
   private host: RunnerHost;
   private output = new OutputPane();
+  /** Everything the run reported as an error, in full: not cut back by the trace. */
+  private errors = new OutputPane('Errors', 'mlide-errors');
   private trace = new TraceView();
   private toolbar: TraceToolbar;
   /** Post-Run Trace Mode: a recorded run is being replayed, and the editor is read-only. */
@@ -149,6 +151,10 @@ class Ide {
   private echoSwitch: ReturnType<typeof toggle>;
   private outTab: HTMLButtonElement;
   private traceTab: HTMLButtonElement;
+  private errTab: HTMLButtonElement;
+  private tab: 'output' | 'trace' | 'errors' = 'output';
+  /** The status line's text, without its "(see errors)". */
+  private statusText = '';
   private outBody: HTMLElement;
   private store: Promise<Store>;
   private k: ReturnType<typeof keys>;
@@ -181,7 +187,7 @@ class Ide {
       if (this.running || familyOf(this.lang.id) !== family) return;
       // A worker becoming ready clears only its own loading message, never a run's result
       // ("Finished in …"): a JavaScript worker is replaced, and so becomes ready, after every run.
-      if (!text && this.status.textContent !== this.workerStatus) return;
+      if (!text && this.statusText !== this.workerStatus) return;
       this.workerStatus = text;
       this.setStatus(text, text.startsWith('Loading') ? 'busy' : text ? 'error' : '');
     };
@@ -217,15 +223,17 @@ class Ide {
     this.input.addEventListener('input', () => this.scheduleSave());
     this.outTab = h('button', { class: 'mlide-tab mlide-tab-on', role: 'tab', 'aria-selected': 'true', onclick: () => this.showTab('output') }, 'Output');
     this.traceTab = h('button', { class: 'mlide-tab', role: 'tab', 'aria-selected': 'false', hidden: true, onclick: () => this.showTab('trace') }, 'Trace');
+    this.errTab = h('button', { class: 'mlide-tab mlide-tab-errors', role: 'tab', 'aria-selected': 'false', hidden: true, onclick: () => this.showTab('errors') }, 'Errors');
     this.trace.el.hidden = true;
+    this.errors.el.hidden = true;
     this.trace.onStep = (step) => {
       this.editor.traceLine(step ? step.line : null);
       this.output.showUpTo(step ? step.out : null);
       this.updateToolbar();
     };
     this.trace.onFrameLine = (line) => this.editor.traceLine(line ?? this.trace.steps?.raw(this.trace.index).line ?? null);
-    this.outBody = h('div', { class: 'mlide-out-body' }, this.output.el, this.trace.el);
-    const copyBtn = h('button', { class: 'mlide-btn mlide-btn-small', title: 'Copy the output', onclick: () => void navigator.clipboard?.writeText(this.output.text()).then(() => flash(copyBtn, 'Copied'), () => flash(copyBtn, 'Copy failed')) }, 'Copy');
+    this.outBody = h('div', { class: 'mlide-out-body' }, this.output.el, this.trace.el, this.errors.el);
+    const copyBtn = h('button', { class: 'mlide-btn mlide-btn-small', title: 'Copy the output (or the errors, on the Errors tab)', onclick: () => void navigator.clipboard?.writeText(this.tab === 'errors' ? this.errors.text(true) : this.output.text()).then(() => flash(copyBtn, 'Copied'), () => flash(copyBtn, 'Copy failed')) }, 'Copy');
 
     const features = opts.features ?? {};
     const splitter = h('div', { class: 'mlide-splitter', role: 'separator', 'aria-orientation': 'horizontal', 'aria-label': 'Resize the editor', tabindex: '0' });
@@ -248,7 +256,7 @@ class Ide {
           this.input,
         ),
         h('section', { class: 'mlide-pane mlide-output-pane' },
-          h('header', { class: 'mlide-pane-head', role: 'tablist' }, this.outTab, this.traceTab, h('span', { class: 'mlide-spacer' }), this.echoSwitch.el, copyBtn),
+          h('header', { class: 'mlide-pane-head', role: 'tablist' }, this.outTab, this.traceTab, this.errTab, h('span', { class: 'mlide-spacer' }), this.echoSwitch.el, copyBtn),
           this.outBody,
         ),
       ),
@@ -353,6 +361,7 @@ class Ide {
     this.lang = lang;
     this.select.value = lang.id;
     this.output.clear();
+    this.clearErrors();
     this.tkPane.reset();
     this.clearTrace();
     void this.store.then((s) => s.set(this.k.lang, lang.id));
@@ -405,6 +414,7 @@ class Ide {
     this.filesPanel.saveOpen();
     void this.saveNow();
     this.output.clear();
+    this.clearErrors();
     this.clearTrace();
     this.showTab('output');
     this.editor.clearDiagnostics();
@@ -427,6 +437,9 @@ class Ide {
               this.output.append(m.type, m.s);
               break;
             case 'err':
+              this.output.append(m.type, m.s);
+              this.errors.append('err', m.s);
+              break;
             case 'echo':
             case 'info':
               this.output.append(m.type, m.s);
@@ -458,11 +471,21 @@ class Ide {
     this.tkPane.end();
     const ms = performance.now() - started;
     const secs = ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(2)} s`;
-    if (!outcome.ended && outcome.error) this.output.append('err', `\n${outcome.error}\n`);
+    if (!outcome.ended && outcome.error) {
+      this.output.append('err', `\n${outcome.error}\n`);
+      this.errors.append('err', `${outcome.error}\n`);
+    }
     const ending = describeEnding(outcome, secs, this.opts.timeLimitMs ?? 0);
     // The output pane says for itself that it was cut off at the limit.
-    if (outcome.ended !== 'limit') this.output.append('info', `${this.output.text().endsWith('\n') || !this.output.text() ? '' : '\n'}[${ending.text}]\n`);
-    this.setStatus(ending.text, ending.ok ? 'ok' : 'error');
+    if (outcome.ended !== 'limit') this.output.append('info', `${this.output.text().endsWith('\n') || !this.output.text() ? '' : '\n'}[${ending.full}]\n`);
+    // The Errors tab appears for anything the run reported as an error, and keeps all of it
+    // whichever trace step is on screen, until the next run.
+    const hasErrors = ending.error || !!this.errors.text();
+    if (hasErrors) {
+      if (!ending.ok) this.errors.append('info', `${this.errors.text().endsWith('\n') || !this.errors.text() ? '' : '\n'}[${ending.full}]\n`);
+      this.errTab.hidden = false;
+    }
+    this.setStatus(ending.text, ending.ok ? 'ok' : 'error', hasErrors);
     this.endNote = ending.ok ? '' : ending.text;
     this.setRunning(false);
     const traceRec = recorded as TraceStore | null;
@@ -551,9 +574,20 @@ class Ide {
     this.root.classList.toggle('mlide-running', on);
   }
 
-  private setStatus(text: string, kind: '' | 'busy' | 'ok' | 'error') {
-    this.status.textContent = text;
+  /** The status line; `seeErrors` adds a "(see errors)" link that is never cut off. */
+  private setStatus(text: string, kind: '' | 'busy' | 'ok' | 'error', seeErrors = false) {
+    this.statusText = text;
+    const more = seeErrors
+      ? h('button', { class: 'mlide-link mlide-status-more', title: 'Show the Errors tab', onclick: () => this.showTab('errors') }, '(see errors)')
+      : null;
+    this.status.replaceChildren(h('span', { class: 'mlide-status-text', title: text }, text), ...(more ? [' ', more] : []));
     this.status.className = `mlide-status${kind ? ` mlide-status-${kind}` : ''}`;
+  }
+
+  private clearErrors() {
+    this.errors.clear();
+    this.errTab.hidden = true;
+    if (this.tab === 'errors') this.showTab('output');
   }
 
   // ── panels ──
@@ -564,13 +598,19 @@ class Ide {
     void this.saveSetting(SETTINGS.filesPanel, on);
   }
 
-  private showTab(tab: 'output' | 'trace') {
-    const trace = tab === 'trace' && this.trace.hasSteps;
-    this.outTab.classList.toggle('mlide-tab-on', !trace);
-    this.traceTab.classList.toggle('mlide-tab-on', trace);
-    this.outTab.setAttribute('aria-selected', String(!trace));
-    this.traceTab.setAttribute('aria-selected', String(trace));
+  private showTab(tab: 'output' | 'trace' | 'errors') {
+    if (tab === 'trace' && !this.trace.hasSteps) tab = 'output';
+    if (tab === 'errors' && this.errTab.hidden) tab = 'output';
+    this.tab = tab;
+    const tabs: [HTMLButtonElement, boolean][] = [[this.outTab, tab === 'output'], [this.traceTab, tab === 'trace'], [this.errTab, tab === 'errors']];
+    for (const [btn, on] of tabs) {
+      btn.classList.toggle('mlide-tab-on', on);
+      btn.setAttribute('aria-selected', String(on));
+    }
+    const trace = tab === 'trace';
     this.trace.el.hidden = !trace;
+    this.output.el.hidden = tab === 'errors';
+    this.errors.el.hidden = tab !== 'errors';
     this.outBody.classList.toggle('mlide-out-body-trace', trace);
     if (trace) this.trace.refresh();
   }

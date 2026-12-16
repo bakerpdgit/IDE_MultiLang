@@ -44,9 +44,13 @@
           <li><b>Step into</b> (<kbd>F11</kbd> or <kbd>→</kbd>): the next step, into any function called;</li>
           <li><b>Step over</b> (<kbd>F10</kbd>): the next line of this function, running any call in one go;</li>
           <li><b>Step out</b> (<kbd>Shift</kbd>+<kbd>F11</kbd>): back to the line that called this function;</li>
-          <li><b>Continue</b> (<kbd>F8</kbd>): to the next time a breakpoint is reached;</li>
-          <li>the same backwards (hold <kbd>Alt</kbd>), the first and last steps, and <b>Exit</b> (or <kbd>Esc</kbd>, or ✕) to go back to editing. The code cannot be changed while a trace is shown.</li>
+          <li><b>Step back</b> and <b>Step back over</b> (<kbd>Alt</kbd>+<kbd>F11</kbd> or <kbd>←</kbd>, <kbd>Alt</kbd>+<kbd>F10</kbd>): the same, backwards;</li>
+          <li><b>First step</b> and <b>Last step</b> (<kbd>Home</kbd>, <kbd>End</kbd>);</li>
+          <li><b>Continue</b> (<kbd>F8</kbd>): to the next time a breakpoint is reached, or to the end of the run;</li>
+          <li><b>Exit</b> (or <kbd>Esc</kbd>, or ✕) to go back to editing. The code cannot be changed while a trace is shown.</li>
         </ul>
+        <p>Two more keys have no button: <kbd>Alt</kbd>+<kbd>F8</kbd> goes back to the previous breakpoint, and <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>F11</kbd> steps back out to the line that called this function.</p>
+        <p>When a run reports an error (it did not compile, or it failed while running), an <b>Errors</b> tab appears beside Output with everything it reported, in full; the status line, which may have to shorten the message, ends with <b>(see errors)</b>. The Errors tab is not cut back to the trace step on screen, and it stays until the next run.</p>
         <p>In the Diagram, drag an object by its title (or click its title and use the arrow keys) to make the arrows easier to follow; it stays where you put it while you step. Double-click it, or press <b>Tidy</b>, to let the layout place it again.</p>
         <p>Tracing slows a program down and records at most 5,000 steps unless more are chosen in <b>⚙ Settings</b> (up to 50,000), so use it on small programs or set a breakpoint near the part you want to see. In C# and Visual Basic, async methods and iterators (and Visual Basic lambdas) run without being traced; the rest of the program is. In Java a lambda shows only its own variables, static fields are listed under <i>Statics</i> (except for classes declared inside a method), and a program with a <code>package</code> line runs without a trace. In C# and Visual Basic the static fields of the program's own classes appear under <i>Statics</i>. In C++ a lambda also shows only its own variables, a plain <code>int n;</code> appears once a statement has used it (such as <code>cin &gt;&gt; n;</code>), global variables are listed under <i>Globals</i>, and a pointer is drawn as an arrow when it points at an object, array or container (otherwise its address is shown). If the trace cannot follow a program, the program runs without one and says so.</p>
 

@@ -203,12 +203,13 @@
   text-decoration: underline;
 }
 .mlide-status {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
   font-size: 13px;
   color: var(--mlide-muted);
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 40ch;
+  max-width: 60ch;
 }
 .mlide-status-busy::before {
   content: '';
@@ -221,6 +222,20 @@
   border-right-color: transparent;
   animation: mlide-spin 0.8s linear infinite;
   vertical-align: -1px;
+}
+.mlide-status::before {
+  flex: none;
+}
+.mlide-status-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.mlide-status-more {
+  flex: none;
+  margin-left: 4px;
+  font-size: inherit;
+  color: var(--mlide-error);
 }
 .mlide-status-ok {
   color: var(--mlide-ok);
@@ -389,7 +404,8 @@
 .mlide-out-body-trace .mlide-output {
   border-left: 1px solid var(--mlide-border);
 }
-.mlide-output {
+.mlide-output,
+.mlide-errors {
   flex: 1;
   margin: 0;
   padding: 8px 10px;
@@ -399,6 +415,9 @@
   word-break: break-word;
   background: var(--mlide-editor-bg);
   outline: none;
+}
+.mlide-tab-errors {
+  color: var(--mlide-error);
 }
 .mlide-out-err {
   color: var(--mlide-error);
@@ -901,12 +920,33 @@
   padding: 6px 8px 2px;
 }
 .mlide-ttb-btn {
-  min-width: 30px;
-  padding: 3px 6px;
-  font-family: var(--mlide-font);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 28px;
+  padding: 0;
 }
+.mlide-ttb-icon {
+  display: block;
+  flex: none;
+}
+.mlide-ttb-group {
+  margin-left: 8px;
+}
+.mlide-ttb-continue {
+  color: var(--mlide-accent);
+}
+
 .mlide-ttb-exit {
   margin-left: auto;
+}
+.mlide-ttb-label,
+.mlide-ttb-note {
+  /* Wrap within the buttons' width rather than widening the toolbar. */
+  width: 0;
+  min-width: 100%;
+  overflow-wrap: anywhere;
 }
 .mlide-ttb-label {
   padding: 2px 8px 2px;
