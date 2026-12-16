@@ -14,23 +14,57 @@ export interface ToolbarPosition {
 
 interface ButtonSpec {
   move: Move;
-  icon: string;
+  /** SVG path data on a 16x16 grid: `F` paths are filled, the rest stroked. */
+  icon: string[];
   label: string;
   keys: string;
+  /** Starts a group: a little space before it. */
+  group?: boolean;
+  cls?: string;
 }
 
+const DOT = 'F M8 11.6a1.5 1.5 0 1 1 0 3a1.5 1.5 0 1 1 0-3z';
+
+/**
+ * Stepping first (backwards, then forwards), then the ends of the run, then Continue. "Back to
+ * the previous breakpoint" (Alt+F8) and "Step back out" (Alt+Shift+F11) are keys only.
+ */
 const BUTTONS: ButtonSpec[] = [
-  { move: 'start', icon: '⏮', label: 'First step', keys: 'Home' },
-  { move: 'back-continue', icon: '⏪', label: 'Back to the previous breakpoint', keys: 'Alt+F8' },
-  { move: 'back-out', icon: '⤒', label: 'Step back out (to the call)', keys: 'Alt+Shift+F11' },
-  { move: 'back-over', icon: '↶', label: 'Step back over', keys: 'Alt+F10' },
-  { move: 'back-into', icon: '◀', label: 'Step back', keys: 'Alt+F11 or ←' },
-  { move: 'into', icon: '▶', label: 'Step into', keys: 'F11 or →' },
-  { move: 'over', icon: '↷', label: 'Step over', keys: 'F10' },
-  { move: 'out', icon: '⤓', label: 'Step out', keys: 'Shift+F11' },
-  { move: 'continue', icon: '⏩', label: 'Continue to the next breakpoint', keys: 'F8' },
-  { move: 'end', icon: '⏭', label: 'Last step', keys: 'End' },
+  { move: 'back-over', icon: ['M12.5 9.5a4.5 4.5 0 0 0-9 0', 'M1.6 7.4l1.9 2.1 2.2-1.8', DOT], label: 'Step back over', keys: 'Alt+F10' },
+  { move: 'back-into', icon: ['F M11.5 3v10L4.5 8z'], label: 'Step back', keys: 'Alt+F11 or ←' },
+  { move: 'into', icon: ['F M4.5 3v10l7-5z'], label: 'Step into', keys: 'F11 or →' },
+  { move: 'over', icon: ['M3.5 9.5a4.5 4.5 0 0 1 9 0', 'M10.3 7.7l2.2 1.8 1.9-2.1', DOT], label: 'Step over', keys: 'F10' },
+  { move: 'out', icon: ['M8 10V2.5', 'M4.8 5.7 8 2.5l3.2 3.2', DOT], label: 'Step out', keys: 'Shift+F11' },
+  { move: 'start', icon: ['M3.5 3v10', 'F M13 3v10L5.5 8z'], label: 'First step', keys: 'Home', group: true },
+  { move: 'end', icon: ['F M3 3v10l7.5-5z', 'M12.5 3v10'], label: 'Last step', keys: 'End' },
+  { move: 'continue', icon: ['F M1.5 3v10l6.5-5z', 'F M8 3v10l6.5-5z'], label: 'Continue', keys: 'F8: to the next breakpoint, or to the end', group: true, cls: 'mlide-ttb-continue' },
 ];
+
+const SVG = 'http://www.w3.org/2000/svg';
+
+function icon(paths: string[]): SVGSVGElement {
+  const svg = document.createElementNS(SVG, 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('width', '16');
+  svg.setAttribute('height', '16');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('class', 'mlide-ttb-icon');
+  for (const p of paths) {
+    const filled = p.startsWith('F ');
+    const path = document.createElementNS(SVG, 'path');
+    path.setAttribute('d', filled ? p.slice(2) : p);
+    if (filled) path.setAttribute('fill', 'currentColor');
+    else {
+      path.setAttribute('fill', 'none');
+      path.setAttribute('stroke', 'currentColor');
+      path.setAttribute('stroke-width', '1.7');
+      path.setAttribute('stroke-linecap', 'round');
+      path.setAttribute('stroke-linejoin', 'round');
+    }
+    svg.append(path);
+  }
+  return svg;
+}
 
 export class TraceToolbar {
   readonly el: HTMLElement;
@@ -48,7 +82,9 @@ export class TraceToolbar {
     const close = h('button', { class: 'mlide-ttb-close', title: 'End trace mode (Esc)', 'aria-label': 'End trace mode', onclick: () => this.onExit() }, '✕');
     const row = h('div', { class: 'mlide-ttb-row' });
     for (const b of BUTTONS) {
-      const btn = h('button', { class: 'mlide-btn mlide-btn-small mlide-ttb-btn', title: `${b.label} (${b.keys})`, 'aria-label': b.label, onclick: () => this.onMove(b.move) }, b.icon);
+      const cls = `mlide-btn mlide-btn-small mlide-ttb-btn${b.group ? ' mlide-ttb-group' : ''}${b.cls ? ` ${b.cls}` : ''}`;
+      const btn = h('button', { class: cls, title: `${b.label} (${b.keys})`, 'aria-label': b.label, onclick: () => this.onMove(b.move) });
+      btn.append(icon(b.icon));
       this.buttons.set(b.move, btn);
       row.append(btn);
     }

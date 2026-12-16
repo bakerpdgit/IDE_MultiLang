@@ -15,7 +15,25 @@ function short(s: string): string {
 
 const onLine = (line?: number) => (line ? ` on line ${line}` : '');
 
-export function describeEnding(outcome: RunOutcome, time: string, timeLimitMs = 0): { text: string; ok: boolean } {
+export interface Ending {
+  /** For the status line: a long message is shortened. */
+  text: string;
+  /** The same in full, for the output and errors panes. */
+  full: string;
+  ok: boolean;
+  /** An error the program (or its compiler or runtime) reported, not Stop or a limit. */
+  error: boolean;
+}
+
+export function describeEnding(outcome: RunOutcome, time: string, timeLimitMs = 0): Ending {
+  const shortText = describe(outcome, time, timeLimitMs, short);
+  const full = describe(outcome, time, timeLimitMs, (s) => s.replace(/\s+/g, ' ').trim());
+  const r = outcome.reason;
+  const error = outcome.ended === 'crashed' || (!outcome.ended && !!r && (r.kind === 'exception' || r.kind === 'compile' || r.kind === 'crash'));
+  return { text: shortText.text, full: full.text, ok: shortText.ok, error };
+}
+
+function describe(outcome: RunOutcome, time: string, timeLimitMs: number, short: (s: string) => string): { text: string; ok: boolean } {
   switch (outcome.ended) {
     case 'stopped':
       return { text: `Stopped: you pressed Stop after ${time}`, ok: false };

@@ -185,6 +185,10 @@ bundle. The secrets are `CLOUDFLARE_API_TOKEN` (Cloudflare Pages: Edit) and `CLO
 - With breakpoints (`RunRequest.breakpoints`), recorders count steps but record nothing until a
   breakpoint line is first reached, and report the count (`skipped`; Java and C++ send `s<n>`).
 - Workers say why a run ended (`done.reason`, `EndReason`); `ending.ts` puts it in words.
+- A run that reports an error (`Ending.error`, or anything on stderr) gets the **Errors** tab
+  (`.mlide-errors`, a second `OutputPane`): its stderr and the ending in full, never cut back to a
+  trace step, cleared by the next run. The status line keeps a "(see errors)" link outside its
+  ellipsis. The errors pane must not have the `.mlide-output` class (e2e locates the output by it).
 - The editor is read-only in trace mode; Exit / Esc / ✕ / a new run / `setCode` leave it.
 
 ### Tests

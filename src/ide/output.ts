@@ -19,8 +19,8 @@ export class OutputPane {
   private frame = 0;
   private limit: number | null = null;
 
-  constructor() {
-    this.el = h('pre', { class: 'mlide-output', 'aria-live': 'polite', tabindex: '0', 'aria-label': 'Output' });
+  constructor(label = 'Output', cls = 'mlide-output') {
+    this.el = h('pre', { class: cls, 'aria-live': 'polite', tabindex: '0', 'aria-label': label });
   }
 
   clear(): void {
@@ -60,9 +60,9 @@ export class OutputPane {
     return el;
   }
 
-  /** Everything the program printed, as plain text (what Copy copies). */
-  text(): string {
-    return this.pieces.filter((p) => p.kind !== 'info').map((p) => p.s).join('');
+  /** Everything the program printed, as plain text (what Copy copies); with notes, the IDE's too. */
+  text(withNotes = false): string {
+    return this.pieces.filter((p) => withNotes || p.kind !== 'info').map((p) => p.s).join('');
   }
 
   /**
