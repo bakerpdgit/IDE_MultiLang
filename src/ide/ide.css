@@ -403,6 +403,24 @@
 }
 .mlide-out-body-trace .mlide-output {
   border-left: 1px solid var(--mlide-border);
+  padding-top: 0;
+}
+.mlide-out-body-trace .mlide-output::before {
+  content: 'Output at this step';
+  display: block;
+  position: sticky;
+  top: 0;
+  margin: 0 -10px 6px;
+  padding: 7px 10px 5px;
+  font: 600 11px/1.3 var(--mlide-font);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--mlide-muted);
+  background: var(--mlide-editor-bg);
+  border-bottom: 1px solid var(--mlide-border);
+}
+.mlide-out-body > .mlide-trace {
+  flex: 1;
 }
 .mlide-output,
 .mlide-errors {

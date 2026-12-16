@@ -608,10 +608,14 @@ class Ide {
       btn.setAttribute('aria-selected', String(on));
     }
     const trace = tab === 'trace';
+    // Beside a trace, the output as it stood at that step; a trace in which nothing is printed
+    // (an error after the last step is on the Errors tab) gets the whole width instead.
+    const steps = this.trace.steps;
+    const beside = trace && !!steps && steps.length > 0 && steps.raw(steps.length - 1).out > 0;
     this.trace.el.hidden = !trace;
-    this.output.el.hidden = tab === 'errors';
+    this.output.el.hidden = tab === 'errors' || (trace && !beside);
     this.errors.el.hidden = tab !== 'errors';
-    this.outBody.classList.toggle('mlide-out-body-trace', trace);
+    this.outBody.classList.toggle('mlide-out-body-trace', beside);
     if (trace) this.trace.refresh();
   }
 
