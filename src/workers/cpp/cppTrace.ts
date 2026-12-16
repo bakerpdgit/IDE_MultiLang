@@ -18,6 +18,9 @@
  *   off its end (`main` without `return 0;` included) shows its last line's output and changes;
  * - each class and struct: a public `__mc_fields` listing its non-static fields, so the recorder
  *   can show an object;
+ * - the program's global variables (declared at the top level): registered after the program by
+ *   `static const int __mc_g = __mc::__globals("a,b", ::a, ::b);`, which runs after their own
+ *   initializers and before main, so every step shows a "Globals" frame with them;
  * - a single statement where a block could be (`if (a) b;`) gets braces, so it can be preceded.
  *
  * Everything spliced in uses names starting `__`, which a student's macros (`#define F first`) do
@@ -80,20 +83,43 @@ const PRIMITIVE_TYPES = new Set(['primitive_type', 'sized_type_specifier']);
  * The traced source, or a reason it cannot be traced. The result has the same number of lines as
  * the input, each holding the same code; `tracedProgram` puts the recorder in front of it.
  */
-export function instrumentCpp(code: string, parser: CppTraceParser): { code: string } | { reason: string } {
+export function instrumentCpp(code: string, parser: CppTraceParser): { code: string; globals: string[] } | { reason: string } {
   const tree = parser.parse(code);
   if (!tree) return { reason: 'the program could not be read' };
   try {
     if (tree.rootNode.hasError) return { reason: 'the program has a syntax error' };
-    return { code: new CppInstrumenter(code, tree.rootNode).run() };
+    return { code: new CppInstrumenter(code, tree.rootNode).run(), globals: globalNames(tree.rootNode) };
   } finally {
     tree.delete();
   }
 }
 
+export interface TraceOptions {
+  /** Lines with a breakpoint: recording starts at the first one reached. */
+  breakpoints?: number[];
+  /** The program's global variables, from instrumentCpp. */
+  globals?: string[];
+}
+
 /** The whole program to compile: the recorder, then the instrumented source on its own lines. */
-export function tracedProgram(instrumented: string, maxSteps: number): string {
-  return `${traceHeader(maxSteps)}\n#line 1 "main.cpp"\n${instrumented}\n${TRACE_FOOTER}`;
+export function tracedProgram(instrumented: string, maxSteps: number, opts: TraceOptions = {}): string {
+  const globals = opts.globals ?? [];
+  const register = globals.length ? `static const int __mc_g = __mc::__globals("${globals.join(',')}"${globals.map((g) => `, ::${g}`).join('')});\n` : '';
+  return `${traceHeader(maxSteps, opts.breakpoints ?? [], globals.length > 0)}\n#line 1 "main.cpp"\n${instrumented}\n${register}${TRACE_FOOTER}`;
+}
+
+/** Variables declared at the top level of the program (not extern, not functions). */
+function globalNames(root: Node): string[] {
+  const names: string[] = [];
+  for (const d of root.namedChildren) {
+    if (d?.type !== 'declaration') continue;
+    if (d.namedChildren.some((c) => c?.type === 'storage_class_specifier' && c.text === 'extern')) continue;
+    for (const decl of d.childrenForFieldName('declarator')) {
+      if (!decl || hasFunctionDeclarator(decl)) continue;
+      for (const n of declaredNames(decl)) if (!n.startsWith('__') && !names.includes(n)) names.push(n);
+    }
+  }
+  return names;
 }
 
 class CppInstrumenter {
@@ -697,7 +723,8 @@ function tidyValue(v: Value): void {
  * container adaptors go in the heap, keyed by address and type for the whole run; a pointer to one
  * of those is a reference to it when it points inside memory, otherwise its address.
  */
-export function traceHeader(maxSteps: number): string {
+export function traceHeader(maxSteps: number, breakpoints: number[] = [], globals = false): string {
+  const bps = breakpoints.filter((n) => Number.isInteger(n) && n > 0);
   return String.raw`#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -705,7 +732,10 @@ export function traceHeader(maxSteps: number): string {
 #include <type_traits>
 #include <utility>
 namespace __mc {
-enum { MAX = ${maxSteps}, ITEMS = 60, OBJECTS = 400, CHARS = 200 };
+enum { MAX = ${maxSteps}, ITEMS = 60, OBJECTS = 400, CHARS = 200, BPS = ${bps.length}, GLOBALS = ${globals ? 1 : 0} };
+inline const int bpLines[] = { ${[...bps, 0].join(', ')} };
+inline bool started = BPS == 0;
+inline int skipped = 0;
 inline void (*flushHook)() = nullptr;
 
 struct W {
@@ -1059,7 +1089,44 @@ inline void send(const char* t, size_t n) {
   fflush(stderr);
 }
 
+// ── Globals: registered once, after their initializers ──
+inline const char* gNames = "";
+inline Slot* gSlots = nullptr;
+inline int gCount = 0;
+template<class T> void at(W& w, const void* p);
+template<class... T> int __globals(const char* names, const T&... v) {
+  const Slot s[] = { Slot{__builtin_addressof(v), &at<T>}..., Slot{nullptr, nullptr} };
+  int n = (int)sizeof...(T);
+  gSlots = static_cast<Slot*>(malloc((size_t)(n + 1) * sizeof(Slot)));
+  if (!gSlots) return 0;
+  for (int i = 0; i < n; i++) gSlots[i] = s[i];
+  gNames = names;
+  gCount = n;
+  return n;
+}
+
+inline void frameVars(W& w, const char* name, const Slot* sl, int n) {
+  for (int k = 0; k < n; k++) {
+    const char* comma = strchr(name, ',');
+    size_t len = comma ? (size_t)(comma - name) : strlen(name);
+    if (k) w.ch(',');
+    w.ch('[').json(name, len).ch(',');
+    sl[k].f(w, sl[k].a);
+    w.ch(']');
+    name += comma ? len + 1 : len;
+  }
+}
+
 inline void record(int line, const char* event, const W* note, const char* ret) {
+  if (!started) {
+    bool hit = false;
+    for (int i = 0; i < BPS; i++) if (bpLines[i] == line) hit = true;
+    if (!hit) { skipped++; return; }
+    started = true;
+    W s;
+    s.ch('s').num(skipped);
+    send(s.p, s.n);
+  }
   if (steps >= MAX) {
     send("!", 1);
     _Exit(0);
@@ -1070,22 +1137,17 @@ inline void record(int line, const char* event, const W* note, const char* ret) 
   queued = 0;
   W w;
   w.add("{\"line\":").num(line).add(",\"event\":\"").add(event).add("\",\"frames\":[");
+  if (GLOBALS) {
+    w.add("{\"func\":\"Globals\",\"vars\":[");
+    frameVars(w, gNames, gSlots, gCount);
+    w.add("]}");
+  }
   int live = depth < frameCap ? depth : frameCap;
   for (int i = 0; i < live; i++) {
     const Frame& f = frames[i];
-    if (i) w.ch(',');
+    if (i || GLOBALS) w.ch(',');
     w.add("{\"func\":").json(f.name).add(",\"vars\":[");
-    const char* name = f.names;
-    for (int k = 0; k < f.n; k++) {
-      const char* comma = strchr(name, ',');
-      size_t len = comma ? (size_t)(comma - name) : strlen(name);
-      if (k) w.ch(',');
-      w.ch('[').json(name, len).ch(',');
-      const Slot& s = slots[f.start + k];
-      s.f(w, s.a);
-      w.ch(']');
-      name += comma ? len + 1 : len;
-    }
+    frameVars(w, f.names, slots + f.start, f.n);
     w.add("]}");
   }
   w.add("],\"heap\":{");

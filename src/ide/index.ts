@@ -12,6 +12,11 @@ import { OutputPane } from './output';
 import { RunnerHost, familyOf, type RunOutcome } from './runner/host';
 import type { LangId } from './runner/protocol';
 import { SETTINGS, keys, openStore, type Store } from './storage';
+import { describeEnding } from './ending';
+import { firstBreakpoint, move, type Move } from './trace/debug';
+import { TraceStore } from './trace/deltas';
+import { TRACE_DEFAULT_STEPS, clampTraceSteps } from './trace/format';
+import { TraceToolbar, type ToolbarPosition } from './trace/toolbar';
 import { TraceView } from './trace/view';
 import { TkPane } from './tk/pane';
 
@@ -39,6 +44,11 @@ export interface IdeOptions {
   theme?: 'light' | 'dark' | 'auto';
   /** Save code, input and kept files in the browser (default true). */
   persist?: boolean;
+  /**
+   * The most steps a trace records (default 5,000; 1,000 to 50,000). Recording also stops at 64 MB,
+   * whatever this says.
+   */
+  traceMaxSteps?: number;
   /** Turn features off for a simpler embed. */
   features?: { files?: boolean; trace?: boolean };
   onChange?: (state: { language: LangId; code: string }) => void;
@@ -50,6 +60,10 @@ export interface RunResult {
   exitCode: number;
   /** stopped, timeout, limit (too much output) or crashed — absent when the program ended by itself. */
   ended?: RunOutcome['ended'];
+  /** Why the program ended, from its runtime (absent when the page ended it). */
+  reason?: RunOutcome['reason'];
+  /** How the run ended, in words (as the status line shows it). */
+  summary: string;
   output: string;
   ms: number;
 }
@@ -71,6 +85,13 @@ export interface IdeHandle {
   run(): Promise<RunResult>;
   stop(): void;
   setTheme(theme: 'light' | 'dark' | 'auto'): void;
+  /** The most steps a trace records from the next run on (clamped to 1,000–50,000). */
+  setTraceMaxSteps(n: number): void;
+  /** Lines with a breakpoint in the current language. */
+  getBreakpoints(): number[];
+  setBreakpoints(lines: number[]): void;
+  /** End Post-Run Trace Mode, back to editing. */
+  exitTrace(): void;
   destroy(): void;
 }
 
@@ -95,6 +116,14 @@ class Ide {
   private host: RunnerHost;
   private output = new OutputPane();
   private trace = new TraceView();
+  private toolbar: TraceToolbar;
+  /** Post-Run Trace Mode: a recorded run is being replayed, and the editor is read-only. */
+  private traceMode = false;
+  /** Why the last run ended, shown on the toolbar when it ended early. */
+  private endNote = '';
+  private traceMax: number;
+  /** Breakpoints are being put back from storage (so they do not switch Trace on). */
+  private restoringBreakpoints = false;
   private tkPane = new TkPane();
   private files = new FileSet();
   private filesPanel: FilesPanel;
@@ -114,7 +143,6 @@ class Ide {
   private persist: boolean;
   private saveTimer = 0;
   private running: Promise<RunResult> | null = null;
-  private traceStale = false;
   private loading = new Map<string, string>();
   private media = window.matchMedia('(prefers-color-scheme: dark)');
   private themeChoice: 'light' | 'dark' | 'auto';
@@ -132,6 +160,7 @@ class Ide {
     this.langs = opts.languages?.length ? LANGUAGES.filter((l) => opts.languages!.includes(l.id)) : LANGUAGES;
     if (!this.langs.length) this.langs = LANGUAGES;
     this.lang = language(opts.language && this.langs.some((l) => l.id === opts.language) ? opts.language : this.langs[0]!.id);
+    this.traceMax = clampTraceSteps(opts.traceMaxSteps ?? TRACE_DEFAULT_STEPS);
     const base = opts.runtimeBaseUrl ? new URL(opts.runtimeBaseUrl, location.href).href : defaultRuntimeBase();
     this.host = new RunnerHost(base.endsWith('/') ? base : base + '/', WORKERS);
     this.host.onStatus = (family, text) => {
@@ -160,6 +189,12 @@ class Ide {
     const editorBox = h('div', { class: 'mlide-editor' });
     this.editor = new CodeEditor(editorBox, { onRun: () => void this.run(), onStop: () => this.stop() });
     this.editor.onChange = () => this.codeChanged();
+    this.editor.onBreakpoints = (lines) => this.breakpointsChanged(lines);
+    // Typing in trace mode does nothing (the editor is read-only): say how to get back to editing.
+    editorBox.addEventListener('keydown', (e) => {
+      if (!this.traceMode || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key.length === 1 || e.key === 'Backspace' || e.key === 'Delete' || e.key === 'Enter') this.setStatus('Post-Run Trace Mode: press Exit (or Esc) to edit again', 'busy');
+    }, true);
     this.filesPanel = new FilesPanel(this.files, target);
     this.filesPanel.el.hidden = true;
     this.files.onChange = () => this.filesPanel.render();
@@ -172,9 +207,11 @@ class Ide {
     this.traceTab = h('button', { class: 'mlide-tab', role: 'tab', 'aria-selected': 'false', hidden: true, onclick: () => this.showTab('trace') }, 'Trace');
     this.trace.el.hidden = true;
     this.trace.onStep = (step) => {
-      this.editor.traceLine(step && !this.traceStale ? step.line : null);
+      this.editor.traceLine(step ? step.line : null);
       this.output.showUpTo(step ? step.out : null);
+      this.updateToolbar();
     };
+    this.trace.onFrameLine = (line) => this.editor.traceLine(line ?? this.trace.steps?.raw(this.trace.index).line ?? null);
     this.outBody = h('div', { class: 'mlide-out-body' }, this.output.el, this.trace.el);
     const copyBtn = h('button', { class: 'mlide-btn mlide-btn-small', title: 'Copy the output', onclick: () => void navigator.clipboard?.writeText(this.output.text()).then(() => flash(copyBtn, 'Copied'), () => flash(copyBtn, 'Copy failed')) }, 'Copy');
 
@@ -204,6 +241,12 @@ class Ide {
         ),
       ),
     );
+    this.toolbar = new TraceToolbar(this.root);
+    this.toolbar.onMove = (how) => this.traceMove(how);
+    this.toolbar.onExit = () => this.exitTrace();
+    this.toolbar.onPlaced = (pos) => void this.saveSetting(SETTINGS.traceToolbar, pos);
+    this.root.append(this.toolbar.el);
+    this.root.addEventListener('keydown', this.traceKeys);
     target.replaceChildren(this.root);
     this.makeSplitter(splitter, main);
 
@@ -214,6 +257,7 @@ class Ide {
     this.handle = {
       getCode: () => this.editor.code,
       setCode: (code) => {
+        if (this.traceMode) this.exitTrace();
         this.editor.code = code;
         this.scheduleSave();
       },
@@ -237,6 +281,12 @@ class Ide {
         this.themeChoice = t;
         this.applyTheme();
       },
+      setTraceMaxSteps: (n) => {
+        this.traceMax = clampTraceSteps(n);
+      },
+      getBreakpoints: () => this.editor.breakpoints,
+      setBreakpoints: (lines) => this.editor.setBreakpoints(lines),
+      exitTrace: () => this.exitTrace(),
       destroy: () => this.destroy(),
     };
     this.restored = this.restore();
@@ -246,14 +296,16 @@ class Ide {
 
   private async restore() {
     const s = await this.store;
-    const [savedLang, savedInput, kept, filesOn, traceOn, echoOn] = await Promise.all([
+    const [savedLang, savedInput, kept, filesOn, traceOn, echoOn, toolbarAt] = await Promise.all([
       s.get<string>(this.k.lang),
       s.get<string>(this.k.input),
       s.get<{ name: string; data: Uint8Array }[]>(this.k.files),
       s.get<boolean>(SETTINGS.filesPanel),
       s.get<boolean>(SETTINGS.trace),
       s.get<boolean>(SETTINGS.echo),
+      s.get<ToolbarPosition>(SETTINGS.traceToolbar),
     ]);
+    if (toolbarAt && typeof toolbarAt.x === 'number' && typeof toolbarAt.y === 'number') this.toolbar.setPosition(toolbarAt);
     if (!this.opts.language && savedLang && this.langs.some((l) => l.id === savedLang)) this.lang = language(savedLang);
     this.select.value = this.lang.id;
     this.input.value = this.opts.input ?? savedInput ?? DEFAULT_INPUT;
@@ -269,9 +321,12 @@ class Ide {
 
   private async loadCode(lang: Language) {
     const s = await this.store;
-    const saved = await s.get<string>(this.k.code(lang.id));
+    const [saved, bps] = await Promise.all([s.get<string>(this.k.code(lang.id)), s.get<number[]>(this.k.breakpoints(lang.id))]);
     this.editor.setLanguage(lang);
+    this.restoringBreakpoints = true;
     this.editor.code = saved ?? this.opts.starterCode?.[lang.id] ?? lang.starter;
+    if (saved !== undefined && Array.isArray(bps)) this.editor.setBreakpoints(bps);
+    this.restoringBreakpoints = false;
     this.updateTraceAvailability();
     this.host.prewarm(lang.family);
     const loading = this.loading.get(lang.family);
@@ -295,12 +350,19 @@ class Ide {
 
   private codeChanged() {
     this.scheduleSave();
-    if (this.trace.hasSteps && !this.traceStale) {
-      this.traceStale = true;
-      this.editor.traceLine(null);
-      this.traceTab.textContent = 'Trace (out of date)';
-    }
     this.opts.onChange?.({ language: this.lang.id, code: this.editor.code });
+  }
+
+  /** A breakpoint was added, removed or moved: keep them, and setting one switches Trace on. */
+  private breakpointsChanged(lines: number[]) {
+    if (this.restoringBreakpoints) return;
+    void this.store.then((s) => s.set(this.k.breakpoints(this.lang.id), lines));
+    if (lines.length && this.lang.trace && this.opts.features?.trace !== false && !this.traceSwitch.input.checked) {
+      this.traceSwitch.input.checked = true;
+      void this.saveSetting(SETTINGS.trace, true);
+      if (!this.running && !this.traceMode) this.setStatus('Trace switched on: the next run is replayed from the first breakpoint it reaches', 'ok');
+    }
+    if (this.traceMode) this.updateToolbar();
   }
 
   private scheduleSave() {
@@ -339,10 +401,11 @@ class Ide {
     const loading = this.loading.get(lang.family);
     this.setStatus(loading ?? 'Running…', 'busy');
     const wantTrace = lang.trace && this.traceSwitch.input.checked && this.opts.features?.trace !== false;
+    const breakpoints = wantTrace ? this.editor.breakpoints : [];
     const started = performance.now();
-    let traced = false;
+    let recorded: TraceStore | null = null;
     const outcome = await this.host.run(
-      { lang: lang.id, code: this.editor.code, input: this.input.value, files: this.files.forRun(), trace: wantTrace, echo: this.echoSwitch.input.checked },
+      { lang: lang.id, code: this.editor.code, input: this.input.value, files: this.files.forRun(), trace: wantTrace, traceMaxSteps: this.traceMax, breakpoints, echo: this.echoSwitch.input.checked },
       {
         onMessage: (m) => {
           switch (m.type) {
@@ -362,9 +425,11 @@ class Ide {
               this.files.applyRun(m.files);
               if (m.skipped?.length) this.output.append('info', `\n[Not read back (too many or too large): ${m.skipped.join(', ')}]`);
               break;
-            case 'trace':
-              this.trace.set(m.trace);
-              traced = m.trace.steps.length > 0;
+            case 'trace-part':
+              (recorded ??= new TraceStore()).append(m.steps);
+              break;
+            case 'trace-end':
+              (recorded ??= new TraceStore()).finish(m);
               break;
             case 'tk':
               this.tkPane.ops(m.ops);
@@ -377,35 +442,18 @@ class Ide {
     this.tkPane.end();
     const ms = performance.now() - started;
     const secs = ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(2)} s`;
-    const end = (text: string, kind: 'ok' | 'error') => {
-      this.output.append('info', `${this.output.text().endsWith('\n') || !this.output.text() ? '' : '\n'}${text}\n`);
-      this.setStatus(text.replace(/^\[|\]$/g, ''), kind);
-    };
-    switch (outcome.ended) {
-      case 'stopped':
-        end('[Stopped. The program was ended and its environment reset.]', 'error');
-        break;
-      case 'timeout':
-        end(`[Stopped after the ${((this.opts.timeLimitMs ?? 0) / 1000).toFixed(0)} s time limit.]`, 'error');
-        break;
-      case 'limit':
-        this.setStatus('Stopped: too much output', 'error');
-        break;
-      case 'crashed':
-        end(`[The runtime failed: ${outcome.error ?? 'unknown error'}]`, 'error');
-        break;
-      default:
-        if (outcome.error) this.output.append('err', `\n${outcome.error}\n`);
-        end(outcome.exitCode === 0 ? `[Finished in ${secs}]` : `[Exited with code ${outcome.exitCode} after ${secs}]`, outcome.exitCode === 0 ? 'ok' : 'error');
-    }
+    if (!outcome.ended && outcome.error) this.output.append('err', `\n${outcome.error}\n`);
+    const ending = describeEnding(outcome, secs, this.opts.timeLimitMs ?? 0);
+    // The output pane says for itself that it was cut off at the limit.
+    if (outcome.ended !== 'limit') this.output.append('info', `${this.output.text().endsWith('\n') || !this.output.text() ? '' : '\n'}[${ending.text}]\n`);
+    this.setStatus(ending.text, ending.ok ? 'ok' : 'error');
+    this.endNote = ending.ok ? '' : ending.text;
     this.setRunning(false);
-    if (traced) {
-      this.traceStale = false;
-      this.traceTab.textContent = 'Trace';
-      this.traceTab.hidden = false;
-      this.showTab('trace');
-    }
-    const result: RunResult = { language: lang.id, exitCode: outcome.exitCode, ended: outcome.ended, output: this.output.text(), ms };
+    const traceRec = recorded as TraceStore | null;
+    if (traceRec && traceRec.length) this.enterTrace(traceRec, breakpoints);
+    else if (wantTrace && breakpoints.length && !outcome.ended && outcome.reason?.kind !== 'compile')
+      this.output.append('info', `[No breakpoint was reached (line${breakpoints.length === 1 ? '' : 's'} ${breakpoints.join(', ')}), so nothing was recorded.]\n`);
+    const result: RunResult = { language: lang.id, exitCode: outcome.exitCode, ended: outcome.ended, reason: outcome.reason, summary: ending.text, output: this.output.text(), ms };
     this.opts.onRunComplete?.(result);
     return result;
   }
@@ -413,6 +461,71 @@ class Ide {
   private stop() {
     if (this.host.running) this.host.stop();
   }
+
+  // ── Post-Run Trace Mode ──
+
+  private enterTrace(store: TraceStore, breakpoints: number[]) {
+    const start = breakpoints.length ? (firstBreakpoint(store, new Set(breakpoints)) ?? 0) : 0;
+    this.traceMode = true;
+    this.root.classList.add('mlide-trace-mode');
+    this.editor.setReadOnly(true);
+    this.traceTab.hidden = false;
+    this.trace.set(store, start);
+    this.showTab('trace');
+    this.toolbar.show();
+    this.updateToolbar();
+  }
+
+  /** Back to editing: no trace, no highlighted line, the whole output. */
+  private exitTrace() {
+    const was = this.traceMode;
+    this.clearTrace();
+    this.showTab('output');
+    if (was) this.editor.focus();
+  }
+
+  private traceMove(how: Move) {
+    const s = this.trace.steps;
+    if (!s) return;
+    const to = move(s, this.trace.index, how, new Set(this.editor.breakpoints));
+    if (to !== null) this.trace.go(to);
+  }
+
+  private updateToolbar() {
+    const s = this.trace.steps;
+    if (!this.traceMode || !s) return;
+    const i = this.trace.index;
+    const bps = new Set(this.editor.breakpoints);
+    const notes: string[] = [];
+    if (s.skipped && i === 0) notes.push(`Recording began at the first breakpoint, after ${s.skipped.toLocaleString()} earlier steps.`);
+    if (i === s.length - 1) {
+      if (s.limit === 'steps') notes.push(`Recording stopped at its limit of ${s.length.toLocaleString()} steps.`);
+      else if (s.limit === 'bytes') notes.push('Recording stopped here: the trace reached its 64 MB limit.');
+      if (this.endNote) notes.push(`The run ended here: ${this.endNote}.`);
+    }
+    const warn = i === s.length - 1 && (!!this.endNote || !!s.limit);
+    this.toolbar.update(this.trace.label(), (how) => move(s, i, how, bps) !== null, notes.join(' '), warn);
+  }
+
+  /** Debugger keys while a trace is shown: F10 over, F11 into, Shift+F11 out, F8 continue (Alt: backwards), Esc exits. */
+  private traceKeys = (e: KeyboardEvent) => {
+    if (!this.traceMode) return;
+    const t = e.target as HTMLElement | null;
+    if (t && (t.tagName === 'TEXTAREA' || (t.tagName === 'INPUT' && (t as HTMLInputElement).type !== 'range' && (t as HTMLInputElement).type !== 'checkbox'))) return;
+    let how: Move | null = null;
+    if (e.key === 'F10') how = e.altKey ? 'back-over' : 'over';
+    else if (e.key === 'F11') how = e.shiftKey ? (e.altKey ? 'back-out' : 'out') : e.altKey ? 'back-into' : 'into';
+    else if (e.key === 'F8') how = e.altKey ? 'back-continue' : 'continue';
+    else if (e.key === 'Escape' && !e.defaultPrevented && !this.root.querySelector('dialog[open]')) {
+      e.preventDefault();
+      this.exitTrace();
+      return;
+    }
+    if (!how) return;
+    e.preventDefault();
+    e.stopPropagation();
+    this.traceMove(how);
+  };
 
   private setRunning(on: boolean) {
     this.runBtn.disabled = on;
@@ -444,16 +557,16 @@ class Ide {
     this.trace.el.hidden = !trace;
     this.outBody.classList.toggle('mlide-out-body-trace', trace);
     if (trace) this.trace.refresh();
-    else {
-      this.editor.traceLine(null);
-      this.output.showUpTo(null);
-    }
   }
 
   private clearTrace() {
     this.trace.clear();
     this.traceTab.hidden = true;
-    this.traceStale = false;
+    this.traceMode = false;
+    this.endNote = '';
+    this.root.classList.remove('mlide-trace-mode');
+    this.toolbar.hide();
+    this.editor.setReadOnly(false);
     this.editor.traceLine(null);
     this.output.showUpTo(null);
   }
@@ -495,6 +608,7 @@ class Ide {
   private destroy() {
     void this.saveNow();
     this.media.removeEventListener('change', this.applyTheme);
+    this.toolbar.destroy();
     this.host.dispose();
     this.trace.destroy();
     this.tkPane.destroy();

@@ -22,6 +22,11 @@ public sealed class TraceLimitException : Exception
 /// per statement, in the shape of src/ide/trace/format.ts. The traced program calls it through
 /// delegates kept in <see cref="AppContext"/> data (see <see cref="Install"/>), so the program needs
 /// no reference to this assembly.
+///
+/// Steps leave as they are recorded, a JSON array at a time, through <c>send</c> (the host's
+/// <c>traceSteps</c>), so a run that is stopped still leaves its trace. Objects keep one id for the
+/// whole run. With breakpoints, nothing is recorded until a breakpoint line is reached. Static
+/// fields of the program's types appear as a "Statics" frame, first in every step.
 /// </summary>
 internal sealed class TraceRecorder
 {
@@ -45,23 +50,75 @@ internal sealed class TraceRecorder
         public int LastLine;
     }
 
+    private const int SendEvery = 200;
+    private const long SendEveryMs = 100;
+
     private readonly int _max;
     private readonly bool _vb;
     private readonly Assembly _user;
     private readonly Func<int> _outChars;
+    private readonly Func<string, bool> _send;
+    private readonly HashSet<int> _breakpoints;
     private readonly List<Frame> _stack = new();
-    private readonly List<string> _steps = new();
+    private readonly List<string> _pending = new();
+    private readonly System.Diagnostics.Stopwatch _sinceSend = System.Diagnostics.Stopwatch.StartNew();
+    private readonly Dictionary<object, int> _ids = new(ReferenceEqualityComparer.Instance);
+    private readonly List<(string Name, FieldInfo Field)> _statics;
+    private int _count;
+    private bool _started;
+    /// <summary>The host's size budget is spent: the program runs on unrecorded.</summary>
+    private bool _off;
     private int _lastLine;
     private string? _lastBody;
 
     public bool Truncated { get; private set; }
+    /// <summary>Steps run before the first breakpoint, unrecorded.</summary>
+    public int Skipped { get; private set; }
 
-    public TraceRecorder(int maxSteps, bool vb, Assembly user, Func<int> outChars)
+    public TraceRecorder(int maxSteps, bool vb, Assembly user, Func<int> outChars, Func<string, bool> send, IEnumerable<int>? breakpoints = null)
     {
         _max = maxSteps;
         _vb = vb;
         _user = user;
         _outChars = outChars;
+        _send = send;
+        _breakpoints = new HashSet<int>(breakpoints ?? []);
+        _started = _breakpoints.Count == 0;
+        _statics = FindStatics(user);
+    }
+
+    /// <summary>
+    /// The static fields worth showing: those of the entry point's own type (initialised before the
+    /// program starts) and of types the runtime may initialise whenever it likes (beforefieldinit),
+    /// so reading them never runs a static constructor earlier than the program would. Constants and
+    /// compiler-generated fields are left out.
+    /// </summary>
+    private static List<(string, FieldInfo)> FindStatics(Assembly user)
+    {
+        var found = new List<(string, FieldInfo)>();
+        Type[] types;
+        try
+        {
+            types = user.GetTypes();
+        }
+        catch (ReflectionTypeLoadException e)
+        {
+            types = e.Types.Where(t => t is not null).ToArray()!;
+        }
+        var entry = user.EntryPoint?.DeclaringType;
+        foreach (var type in types)
+        {
+            if (type.Name.Contains('<') || type.Name.StartsWith("__", StringComparison.Ordinal) || type.IsGenericTypeDefinition) continue;
+            if (type.IsDefined(typeof(CompilerGeneratedAttribute), false) && type != entry) continue;
+            if (type != entry && (type.Attributes & TypeAttributes.BeforeFieldInit) == 0) continue;
+            foreach (var field in type.GetFields(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+            {
+                if (field.IsLiteral || field.Name.Contains('<') || field.Name.StartsWith("__", StringComparison.Ordinal)) continue;
+                if (field.IsDefined(typeof(CompilerGeneratedAttribute), false)) continue;
+                found.Add(($"{type.Name}.{FieldName(field)}", field));
+            }
+        }
+        return found;
     }
 
     /// <summary>Hands the program its five entry points; <see cref="Uninstall"/> takes them back.</summary>
@@ -108,31 +165,70 @@ internal sealed class TraceRecorder
     /// <summary>The last step again, marked as where an uncaught exception ended the run.</summary>
     public void Exception(string message)
     {
-        if (_lastBody is null || Truncated) return;
-        _steps.Add(Step(_lastLine, "exception", _lastBody, _outChars(), message));
+        if (_lastBody is null || Truncated || _off) return;
+        Add(Step(_lastLine, "exception", _lastBody, _outChars(), message));
     }
 
-    public string ToJson()
+    /// <summary>Sends what is waiting; the summary that goes in the run's result.</summary>
+    public string Finish()
     {
-        var sb = new StringBuilder("{\"steps\":[");
-        for (var i = 0; i < _steps.Count; i++)
-        {
-            if (i > 0) sb.Append(',');
-            sb.Append(_steps[i]);
-        }
-        sb.Append("],\"truncated\":").Append(Truncated ? "true" : "false").Append('}');
-        return sb.ToString();
+        Send();
+        return "{\"truncated\":" + (Truncated ? "true" : "false") + ",\"skipped\":" + Skipped.ToString(CultureInfo.InvariantCulture) + "}";
+    }
+
+    private void Add(string step)
+    {
+        _pending.Add(step);
+        _count++;
+        if (_pending.Count >= SendEvery || _sinceSend.ElapsedMilliseconds >= SendEveryMs) Send();
+    }
+
+    private void Send()
+    {
+        _sinceSend.Restart();
+        if (_pending.Count == 0) return;
+        var json = "[" + string.Join(",", _pending) + "]";
+        _pending.Clear();
+        if (!_send(json)) _off = true;
     }
 
     private void Record(int line, string ev, string? note)
     {
-        if (_steps.Count >= _max)
+        if (_off) return;
+        if (!_started)
+        {
+            if (!_breakpoints.Contains(line))
+            {
+                Skipped++;
+                return;
+            }
+            _started = true;
+        }
+        if (_count >= _max)
         {
             Truncated = true;
             throw new TraceLimitException();
         }
         var snapshot = new Snapshot(this);
         var frames = new List<(string Func, List<(string, Value)> Vars)>();
+        if (_statics.Count > 0)
+        {
+            var vars = new List<(string, Value)>();
+            foreach (var (name, field) in _statics)
+            {
+                object? value;
+                try
+                {
+                    value = field.GetValue(null);
+                }
+                catch
+                {
+                    continue;
+                }
+                vars.Add((name, snapshot.Ref(value)));
+            }
+            frames.Add(("Statics", vars));
+        }
         foreach (var frame in _stack)
         {
             var vars = new List<(string, Value)>();
@@ -145,7 +241,7 @@ internal sealed class TraceRecorder
         var body = Body(frames, snapshot.Heap);
         _lastLine = line;
         _lastBody = body;
-        _steps.Add(Step(line, ev, body, _outChars(), note));
+        Add(Step(line, ev, body, _outChars(), note));
     }
 
     private static string Step(int line, string ev, string body, int outChars, string? note)
@@ -264,7 +360,6 @@ internal sealed class TraceRecorder
     private sealed class Snapshot
     {
         private readonly TraceRecorder _r;
-        private readonly Dictionary<object, int> _ids = new(ReferenceEqualityComparer.Instance);
         public readonly Dictionary<int, HeapObject> Heap = new();
 
         public Snapshot(TraceRecorder r) => _r = r;
@@ -273,11 +368,16 @@ internal sealed class TraceRecorder
         {
             if (_r.Primitive(v) is { } p) return p;
             var obj = v!;
-            if (_ids.TryGetValue(obj, out var known)) return new Value(known, "", "");
+            var ids = _r._ids;
+            var known = ids.TryGetValue(obj, out var id);
+            if (known && Heap.ContainsKey(id)) return new Value(id, "", "");
             var type = obj.GetType();
-            if (_ids.Count >= MaxObjects) return new Value(0, _r.TypeName(type), "…");
-            var id = _ids.Count + 1;
-            _ids[obj] = id;
+            if (Heap.Count >= MaxObjects) return new Value(0, _r.TypeName(type), "…");
+            if (!known)
+            {
+                id = ids.Count + 1;
+                ids[obj] = id;
+            }
             var box = new HeapObject(_r.TypeName(type));
             Heap[id] = box;
             try

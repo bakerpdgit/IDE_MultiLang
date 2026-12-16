@@ -16,7 +16,7 @@
           <li><a href="#running">Running a program</a></li>
           <li><a href="#input">Test input</a></li>
           <li><a href="#files">Data files</a></li>
-          <li><a href="#trace">Trace</a></li>
+          <li><a href="#trace">Trace and breakpoints</a></li>
           <li><a href="#stop">Stop, time and output limits</a></li>
           <li><a href="#saving">What is saved</a></li>
           <li><a href="#languages">Notes for each language</a></li>
@@ -35,9 +35,20 @@
         <p>Files the program writes appear in the panel after the run, marked <i>new</i> or <i>changed</i>, and are given to the next run as they now are, so a program can add to a file run after run. Select files with their boxes to delete several at once, or download one with ⤓.</p>
         <p>Files last until the page is closed. Switch on <b>Keep</b> beside a file to keep it in this browser instead, so it is still there tomorrow.</p>
 
-        <h2 id="trace">Trace</h2>
-        <p>Switch on <b>Trace</b> before running. After the run the Trace tab lets you drag through every step the program took: the editor marks the line, the panel shows each function's variables (those that just changed are highlighted) and the lists, dictionaries and objects they refer to, with arrows where two names share one object. The output is shown as it stood at that step.</p>
-        <p>Tracing slows a program down and records at most 5,000 steps, so use it on small programs. In C# and Visual Basic, async methods and iterators (and Visual Basic lambdas) run without being traced; the rest of the program is. In Java a lambda shows only its own variables, and a program with a <code>package</code> line runs without a trace. In C++ a lambda also shows only its own variables, a plain <code>int n;</code> appears once a statement has used it (such as <code>cin &gt;&gt; n;</code>), global variables are not shown, and a pointer is drawn as an arrow when it points at an object, array or container (otherwise its address is shown). If the trace cannot follow a program, the program runs without one and says so.</p>
+        <h2 id="trace">Trace and breakpoints</h2>
+        <p>Switch on <b>Trace</b> before running. After the run the editor goes into <b>Post-Run Trace Mode</b>: a recording of the run you can move through as a debugger would, backwards as well as forwards. The editor marks the line, the output is shown as it stood at that step, and the Trace tab shows either the <b>Diagram</b> (each function's variables, those that just changed highlighted, and the lists, dictionaries and objects they refer to, with arrows where two names share one object) or the <b>Variables</b> (the call stack, the chosen function's locals and the program's globals or static fields, each opening into what it holds).</p>
+        <p>The program has already finished when you step through it, so it never waits for you: everything it reads comes from the Test Input, and stepping backwards is as easy as stepping forwards. A run that was stopped, ran out of time or failed is still replayed, up to where it ended, and the toolbar says why it ended.</p>
+        <p><b>Breakpoints:</b> click in the margin left of a line number (or on the number, or press <kbd>F9</kbd> on the line) to set a red breakpoint; click again to remove it. Setting one switches Trace on. The next run is then recorded from the first time a breakpoint line is reached, and the replay opens there.</p>
+        <p>The floating <b>Post-Run Trace Mode</b> toolbar (drag it by its title) moves through the run:</p>
+        <ul>
+          <li><b>Step into</b> (<kbd>F11</kbd> or <kbd>→</kbd>): the next step, into any function called;</li>
+          <li><b>Step over</b> (<kbd>F10</kbd>): the next line of this function, running any call in one go;</li>
+          <li><b>Step out</b> (<kbd>Shift</kbd>+<kbd>F11</kbd>): back to the line that called this function;</li>
+          <li><b>Continue</b> (<kbd>F8</kbd>): to the next time a breakpoint is reached;</li>
+          <li>the same backwards (hold <kbd>Alt</kbd>), the first and last steps, and <b>Exit</b> (or <kbd>Esc</kbd>, or ✕) to go back to editing. The code cannot be changed while a trace is shown.</li>
+        </ul>
+        <p>In the Diagram, drag an object by its title (or click its title and use the arrow keys) to make the arrows easier to follow; it stays where you put it while you step. Double-click it, or press <b>Tidy</b>, to let the layout place it again.</p>
+        <p>Tracing slows a program down and records at most 5,000 steps unless more are chosen in <b>⚙ Settings</b> (up to 50,000), so use it on small programs or set a breakpoint near the part you want to see. In C# and Visual Basic, async methods and iterators (and Visual Basic lambdas) run without being traced; the rest of the program is. In Java a lambda shows only its own variables, static fields are listed under <i>Statics</i> (except for classes declared inside a method), and a program with a <code>package</code> line runs without a trace. In C# and Visual Basic the static fields of the program's own classes appear under <i>Statics</i>. In C++ a lambda also shows only its own variables, a plain <code>int n;</code> appears once a statement has used it (such as <code>cin &gt;&gt; n;</code>), global variables are listed under <i>Globals</i>, and a pointer is drawn as an arrow when it points at an object, array or container (otherwise its address is shown). If the trace cannot follow a program, the program runs without one and says so.</p>
 
         <h2 id="stop">Stop, time and output limits</h2>
         <p><b>Stop</b> (or <kbd>Shift</kbd>+<kbd>F5</kbd>) always works, even in an endless loop: the program's whole environment is thrown away and a fresh one is started, which takes a second or two. A program that prints more than 400,000 characters or 10,000 lines is stopped the same way, so a runaway loop cannot freeze the page.</p>
@@ -101,9 +112,10 @@
             <tr><td><code>timeLimitMs</code></td><td>Stop a run after this many milliseconds. Default 0 (never).</td></tr>
             <tr><td><code>theme</code></td><td><code>'light'</code>, <code>'dark'</code> or <code>'auto'</code> (follow the system).</td></tr>
             <tr><td><code>persist</code></td><td><code>false</code> to save nothing in the browser.</td></tr>
+            <tr><td><code>traceMaxSteps</code></td><td>The most steps a trace records, 1,000 to 50,000. Default 5,000. (A trace also stops at 64 MB.)</td></tr>
             <tr><td><code>features</code></td><td><code>{ files: false, trace: false }</code> hides the Data files panel or the Trace switch.</td></tr>
             <tr><td><code>onChange</code></td><td>Called with <code>{ language, code }</code> as the code changes.</td></tr>
-            <tr><td><code>onRunComplete</code></td><td>Called with <code>{ language, exitCode, output, ms, ended }</code> after every run; <code>ended</code> is <code>'stopped'</code>, <code>'timeout'</code>, <code>'limit'</code> or <code>'crashed'</code> when the program did not end by itself.</td></tr>
+            <tr><td><code>onRunComplete</code></td><td>Called with <code>{ language, exitCode, output, ms, ended, reason, summary }</code> after every run; <code>ended</code> is <code>'stopped'</code>, <code>'timeout'</code>, <code>'limit'</code> or <code>'crashed'</code> when the program did not end by itself, <code>reason</code> says why it ended when it did (<code>{ kind: 'exception', name, message, line }</code>, <code>'compile'</code>, <code>'exit'</code>, <code>'trace-limit'</code>…), and <code>summary</code> is that in words, as the status line shows it.</td></tr>
           </tbody>
         </table>
 
@@ -119,6 +131,9 @@
             <tr><td><code>getOutput()</code></td><td>The output text of the last run.</td></tr>
             <tr><td><code>getFiles()</code>, <code>setFile(name, content, keep?)</code>, <code>deleteFiles(names?)</code></td><td>Read, add or replace, and delete data files (all of them when no names are given).</td></tr>
             <tr><td><code>setTheme(theme)</code></td><td>Change the theme.</td></tr>
+            <tr><td><code>setTraceMaxSteps(n)</code></td><td>Change <code>traceMaxSteps</code> from the next run on.</td></tr>
+            <tr><td><code>getBreakpoints()</code>, <code>setBreakpoints(lines)</code></td><td>Read or replace the breakpoints (line numbers) in the current language.</td></tr>
+            <tr><td><code>exitTrace()</code></td><td>Leave Post-Run Trace Mode, back to editing.</td></tr>
             <tr><td><code>destroy()</code></td><td>Remove the editor and end its workers.</td></tr>
           </tbody>
         </table>

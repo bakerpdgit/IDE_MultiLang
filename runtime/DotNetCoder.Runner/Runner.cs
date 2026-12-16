@@ -42,12 +42,27 @@ public static class Runner
     // Tracing (see TraceRewriter): the step limit asked for (0 = off), whether the last compile
     // carries a trace, and why not when it could not.
     private static int _traceMax;
+    private static int[] _breakpoints = [];
     private static bool _traced;
     private static bool _tracedVb;
     private static string? _traceNote;
 
     /// <summary>Asks the next <see cref="Compile"/> for a traced program (0 = no trace).</summary>
-    internal static void SetTrace(int maxSteps) => _traceMax = Math.Max(0, maxSteps);
+    internal static void SetTrace(int maxSteps) => SetTrace(maxSteps, "[]");
+
+    /// <summary>The step limit (0 = no trace) and, as a JSON array, the lines with a breakpoint.</summary>
+    internal static void SetTrace(int maxSteps, string breakpointsJson)
+    {
+        _traceMax = Math.Max(0, maxSteps);
+        try
+        {
+            _breakpoints = JsonSerializer.Deserialize<int[]>(breakpointsJson) ?? [];
+        }
+        catch (JsonException)
+        {
+            _breakpoints = [];
+        }
+    }
 
     /// <summary>Redirects Console to the JavaScript bridge. Call once.</summary>
     internal static void Initialize()
@@ -259,7 +274,7 @@ public static class Runner
             var assembly = AssemblyLoadContext.Default.LoadFromStream(new MemoryStream(_compiledAssembly));
             if (_traced)
             {
-                recorder = new TraceRecorder(_traceMax, _tracedVb, assembly, OutChars);
+                recorder = new TraceRecorder(_traceMax, _tracedVb, assembly, OutChars, Host.TraceSteps, _breakpoints);
                 recorder.Install();
             }
             var entryPoint = assembly.EntryPoint;
@@ -304,7 +319,7 @@ public static class Runner
             _stderr?.Flush();
         }
 
-        return WriteRunResult(exitCode, error, recorder?.ToJson(), _traceNote, traceStopped);
+        return WriteRunResult(exitCode, error, recorder?.Finish(), _traceNote, traceStopped);
     }
 
     private static int RunTask(Task task)

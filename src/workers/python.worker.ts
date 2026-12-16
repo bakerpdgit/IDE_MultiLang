@@ -12,9 +12,10 @@
  * loop, which runs here a step at a time once the program's last line has run.
  */
 import type { PyodideAPI } from 'pyodide';
-import type { RunRequest } from '../ide/runner/protocol';
-import { TRACE_MAX_STEPS, type TraceData } from '../ide/trace/format';
+import type { EndReason, RunRequest } from '../ide/runner/protocol';
+import type { TraceStep } from '../ide/trace/format';
 import { InputQueue, Output, OutputLimitError, onMessages, post } from './common';
+import { TraceSink } from './traceSink';
 import { collectFiles, mountFiles, type EmFS } from './emfs';
 import { TK_SETUP, usesTk } from './python/tk/setup';
 
@@ -24,6 +25,8 @@ let input = new InputQueue('');
 let echo = false;
 let pyodide: Promise<PyodideAPI> | null = null;
 let base = '';
+/** The run's trace, when one is being recorded. */
+let sink: TraceSink | null = null;
 
 /** The most tkinter drawing one run may send the page (then it is stopped, like too much output). */
 const TK_RUN_MAX_CHARS = 32 * 1024 * 1024;
@@ -108,6 +111,12 @@ function load(): Promise<PyodideAPI> {
       },
       out_chars: () => out.chars,
       flush: () => out.flush(),
+      // The recorder's steps, a JSON array at a time; false once the trace's size budget is spent.
+      trace_part: (json: string) => {
+        if (!sink) return false;
+        for (const step of JSON.parse(String(json)) as TraceStep[]) if (!sink.add(step)) return false;
+        return true;
+      },
       // _coder_tk_host.py: tkinter's drawing, the page's clicks and keys, and real delays.
       tk_flush: (ops: string) => {
         const text = String(ops).trim();
@@ -177,6 +186,8 @@ async function run(id: number, req: RunRequest): Promise<void> {
   const fs = emFs(py);
   let exitCode = 1;
   let error: string | undefined;
+  let reason: EndReason | undefined;
+  sink = req.trace ? new TraceSink(post) : null;
   const pySources = req.files.filter((f) => f.name.endsWith('.py')).map((f) => new TextDecoder().decode(f.data));
   const tkKind = usesTk(req.code, ...pySources);
   tk.pending = [];
@@ -195,16 +206,25 @@ async function run(id: number, req: RunRequest): Promise<void> {
       py.runPython(TK_SETUP);
     }
     post({ type: 'status', text: 'Running…' });
-    const runFn = py.globals.get('_ide_run') as (code: string, trace: boolean, max: number) => string;
-    const result = JSON.parse(runFn(req.code, req.trace, TRACE_MAX_STEPS)) as {
+    const runFn = py.globals.get('_ide_run') as (code: string, trace: boolean, max: number, breakpoints: string) => string;
+    const result = JSON.parse(runFn(req.code, req.trace, req.traceMaxSteps, JSON.stringify(req.breakpoints))) as {
       exit: number;
       diag?: { line: number; col?: number; message: string };
-      trace?: TraceData;
+      reason?: EndReason;
+      trace?: { truncated: boolean; skipped: number };
     };
     exitCode = result.exit;
+    reason = result.reason;
     if (result.diag) post({ type: 'diagnostics', items: [{ ...result.diag, severity: 'error' }] });
-    if (result.trace) post({ type: 'trace', trace: result.trace });
-    if (tkKind && exitCode === 0) exitCode = await tkEventLoop(py);
+    if (sink && result.trace) {
+      sink.skipped = result.trace.skipped;
+      sink.end(result.trace.truncated);
+      sink = null;
+    }
+    if (tkKind && exitCode === 0) {
+      exitCode = await tkEventLoop(py);
+      if (exitCode !== 0) reason = { kind: 'exception', name: 'Error', message: 'in a tkinter callback' };
+    }
   } catch (e) {
     if (!(e instanceof OutputLimitError) && !String(e).includes('Output limit reached')) error = String(e);
   } finally {
@@ -229,7 +249,11 @@ async function run(id: number, req: RunRequest): Promise<void> {
       post({ type: 'info', s: `[Could not read the files back: ${String(e)}]\n` });
     }
   }
-  post({ type: 'done', id, exitCode, error });
+  if (sink) {
+    sink.end(false);
+    sink = null;
+  }
+  post({ type: 'done', id, exitCode, error, reason });
 }
 
 /**
@@ -286,6 +310,7 @@ del _r_sys, _r_il
  */
 const SETUP = String.raw`
 import sys, builtins, traceback, json, gc, types, io
+import time as _time
 import _ide
 
 class _TraceLimit(BaseException):
@@ -315,9 +340,13 @@ def _short(text):
     return text if len(text) <= _MAX_STR else text[:_MAX_STR - 1] + "…"
 
 class _Snap:
-    def __init__(self):
+    def __init__(self, ids, keep):
         self.heap = {}
-        self.ids = {}
+        # Object ids for the whole run (id() -> n), and the objects themselves, kept alive so no
+        # id() is reused for a different object while recording.
+        self.ids = ids
+        self.keep = keep
+        self.count = 0
     def ref(self, v):
         t = type(v)
         if t in _SCALARS:
@@ -332,12 +361,16 @@ class _Snap:
         if isinstance(v, types.ModuleType):
             return {"k": "p", "t": "module", "v": "module " + v.__name__}
         key = id(v)
-        if key in self.ids:
-            return {"k": "r", "id": self.ids[key]}
-        if len(self.ids) >= _MAX_OBJECTS:
+        n = self.ids.get(key)
+        if n is not None and n in self.heap:
+            return {"k": "r", "id": n}
+        if self.count >= _MAX_OBJECTS:
             return {"k": "p", "t": t.__name__, "v": "…"}
-        n = len(self.ids) + 1
-        self.ids[key] = n
+        self.count += 1
+        if n is None:
+            n = len(self.ids) + 1
+            self.ids[key] = n
+            self.keep.append(v)
         obj = {"t": t.__name__}
         self.heap[n] = obj
         try:
@@ -375,20 +408,44 @@ def _frame_vars(snap, mapping):
     return out
 
 class _Recorder:
-    def __init__(self, max_steps):
-        self.steps = []
+    def __init__(self, max_steps, breakpoints):
+        self.buf = []
+        self.count = 0
         self.max = max_steps
         self.truncated = False
+        self.breakpoints = set(breakpoints)
+        self.started = not self.breakpoints
+        self.skipped = 0
+        self.off = False
+        self.ids = {}
+        self.keep = []
+        self.last_post = _time.monotonic()
     def tracer(self, frame, event, arg):
+        if self.off:
+            return None
         if frame.f_code.co_filename != "main.py":
             return None
         if event == "call" and frame.f_code.co_name == "<module>":
             return self.tracer
         if event in ("call", "line", "return", "exception"):
+            if not self.started:
+                if frame.f_lineno not in self.breakpoints:
+                    self.skipped += 1
+                    return self.tracer
+                self.started = True
             self.record(frame, event, arg)
         return self.tracer
+    def flush(self):
+        self.last_post = _time.monotonic()
+        if not self.buf:
+            return
+        steps, self.buf = self.buf, []
+        if not _ide.trace_part(json.dumps(steps)):
+            # The trace's size budget is spent: the program runs on unrecorded.
+            self.off = True
+            sys.settrace(None)
     def record(self, frame, event, arg):
-        if len(self.steps) >= self.max:
+        if self.count >= self.max:
             self.truncated = True
             sys.settrace(None)
             raise _TraceLimit()
@@ -403,7 +460,7 @@ class _Recorder:
                 chain.append(f)
             f = f.f_back
         chain.reverse()
-        snap = _Snap()
+        snap = _Snap(self.ids, self.keep)
         frames = []
         for f in chain:
             if f.f_code.co_name == "<module>":
@@ -417,7 +474,10 @@ class _Recorder:
             step["note"] = "returns " + _short(repr(arg)) if frame.f_code.co_name != "<module>" else "end"
         elif event == "exception":
             step["note"] = arg[0].__name__ + ": " + _short(str(arg[1]))
-        self.steps.append(step)
+        self.buf.append(step)
+        self.count += 1
+        if len(self.buf) >= 200 or _time.monotonic() - self.last_post >= 0.1:
+            self.flush()
 
 def _user_tb(tb):
     while tb is not None and tb.tb_frame.f_code.co_filename != "main.py":
@@ -432,7 +492,7 @@ def _last_line(tb):
         tb = tb.tb_next
     return line
 
-def _ide_run(code, trace, max_steps):
+def _ide_run(code, trace, max_steps, breakpoints="[]"):
     global _ide_ns
     _ide_ns = {"__name__": "__main__", "__builtins__": builtins, "__file__": "main.py"}
     result = {"exit": 0}
@@ -445,8 +505,9 @@ def _ide_run(code, trace, max_steps):
         traceback.print_exception(type(e), e, None, file=sys.stderr)
         result["exit"] = 1
         result["diag"] = {"line": e.lineno or 1, "col": e.offset or 1, "message": type(e).__name__ + ": " + str(e.msg)}
+        result["reason"] = {"kind": "compile", "errors": 1, "first": result["diag"]["message"], "line": e.lineno or 1}
         return json.dumps(result)
-    recorder = _Recorder(max_steps) if trace else None
+    recorder = _Recorder(max_steps, json.loads(breakpoints)) if trace else None
     try:
         if recorder:
             sys.settrace(recorder.tracer)
@@ -456,6 +517,7 @@ def _ide_run(code, trace, max_steps):
         sys.stdout.flush()
         print("\n[Trace stopped the program after %d steps]" % max_steps, file=sys.stderr)
         result["exit"] = 1
+        result["reason"] = {"kind": "trace-limit", "steps": max_steps}
     except SystemExit as e:
         sys.settrace(None)
         code_ = e.code
@@ -466,6 +528,8 @@ def _ide_run(code, trace, max_steps):
         else:
             print(code_, file=sys.stderr)
             result["exit"] = 1
+        if result["exit"] != 0:
+            result["reason"] = {"kind": "exit", "code": result["exit"]}
     except BaseException as e:
         sys.settrace(None)
         if type(e).__name__ == "JsException" and "Output limit" in str(e):
@@ -480,6 +544,9 @@ def _ide_run(code, trace, max_steps):
         line = _last_line(e.__traceback__)
         if line:
             result["diag"] = {"line": line, "message": type(e).__name__ + ": " + str(e)}
+        result["reason"] = {"kind": "exception", "name": type(e).__name__, "message": _short(str(e))}
+        if line:
+            result["reason"]["line"] = line
     finally:
         sys.settrace(None)
         try:
@@ -488,7 +555,14 @@ def _ide_run(code, trace, max_steps):
         except Exception:
             pass
     if recorder:
-        result["trace"] = {"steps": recorder.steps, "truncated": recorder.truncated}
+        try:
+            recorder.flush()
+        except BaseException:
+            pass
+        result["trace"] = {"truncated": recorder.truncated, "skipped": recorder.skipped}
+        recorder.keep = None
+    if "reason" not in result and result["exit"] == 0:
+        result["reason"] = {"kind": "ok"}
     return json.dumps(result)
 
 def _ide_after():

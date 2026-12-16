@@ -1,12 +1,13 @@
 /**
  * The code editor: CodeMirror 6 with its standard setup (line numbers, history, bracket closing,
- * autocomplete, search, folding), the chosen language, error markers from the last run, and the
- * highlighted line while a trace is being replayed.
+ * autocomplete, search, folding), the chosen language, error markers from the last run, the
+ * highlighted line while a trace is being replayed, and breakpoints: a gutter left of the line
+ * numbers, toggled by clicking it or a line number, or with F9. Breakpoints move with edits.
  */
 import { basicSetup } from 'codemirror';
 import { acceptCompletion, completionStatus, insertCompletionText, pickedCompletion, selectedCompletion } from '@codemirror/autocomplete';
-import { Compartment, EditorState, Prec, StateEffect, StateField, type Extension } from '@codemirror/state';
-import { Decoration, EditorView, keymap, type DecorationSet } from '@codemirror/view';
+import { Compartment, EditorState, Prec, RangeSet, StateEffect, StateField, type Extension } from '@codemirror/state';
+import { Decoration, EditorView, GutterMarker, gutter, keymap, lineNumbers, type DecorationSet } from '@codemirror/view';
 import { indentWithTab } from '@codemirror/commands';
 import { HighlightStyle, indentUnit, syntaxHighlighting } from '@codemirror/language';
 import { lintGutter, setDiagnostics, type Diagnostic as CmDiagnostic } from '@codemirror/lint';
@@ -43,7 +44,93 @@ const theme = EditorView.theme({
   '.cm-traceline': { backgroundColor: 'var(--mlide-trace-line)', boxShadow: 'inset 3px 0 0 var(--mlide-accent)' },
   '.cm-traceline-done': { backgroundColor: 'var(--mlide-trace-done)' },
   '.cm-foldPlaceholder': { backgroundColor: 'var(--mlide-panel)', border: '1px solid var(--mlide-border)', color: 'var(--mlide-muted)' },
+  '.cm-bp-gutter': { width: '16px', cursor: 'pointer' },
+  '.cm-bp-gutter .cm-gutterElement': { display: 'flex', alignItems: 'center', justifyContent: 'center' },
+  '.cm-lineNumbers .cm-gutterElement': { cursor: 'pointer' },
+  '.cm-bp-dot': { width: '10px', height: '10px', borderRadius: '50%', backgroundColor: 'var(--mlide-breakpoint)', boxShadow: '0 0 0 1px var(--mlide-editor-bg)' },
+  '.cm-bp-gutter .cm-gutterElement:hover .cm-bp-ghost': { width: '10px', height: '10px', borderRadius: '50%', backgroundColor: 'var(--mlide-breakpoint)', opacity: '0.3' },
 });
+
+// ── Breakpoints ──
+class BreakpointMarker extends GutterMarker {
+  override toDOM() {
+    const dot = document.createElement('span');
+    dot.className = 'cm-bp-dot';
+    dot.title = 'Breakpoint (click to remove)';
+    return dot;
+  }
+}
+const breakpointMarker = new BreakpointMarker();
+class GhostMarker extends GutterMarker {
+  override toDOM() {
+    const dot = document.createElement('span');
+    dot.className = 'cm-bp-ghost';
+    return dot;
+  }
+}
+const ghostMarker = new GhostMarker();
+
+/** Toggle the breakpoint on the line starting at `pos`, or replace them all with these lines. */
+const breakpointEffect = StateEffect.define<{ toggle: number } | { lines: number[] }>({
+  map: (v, mapping) => ('toggle' in v ? { toggle: mapping.mapPos(v.toggle) } : v),
+});
+
+const breakpointField = StateField.define<RangeSet<GutterMarker>>({
+  create: () => RangeSet.empty,
+  update(set, tr) {
+    set = set.map(tr.changes);
+    for (const e of tr.effects) {
+      if (!e.is(breakpointEffect)) continue;
+      const doc = tr.state.doc;
+      if ('lines' in e.value) {
+        const starts = [...new Set(e.value.lines.filter((n) => n >= 1 && n <= doc.lines))].sort((a, b) => a - b).map((n) => doc.line(n).from);
+        set = RangeSet.of(starts.map((p) => breakpointMarker.range(p)));
+        continue;
+      }
+      const from = doc.lineAt(e.value.toggle).from;
+      let on = false;
+      set.between(from, from, () => {
+        on = true;
+      });
+      set = on ? set.update({ filter: (f) => f !== from }) : set.update({ add: [breakpointMarker.range(from)], sort: true });
+    }
+    return set;
+  },
+});
+
+/** The line numbers with a breakpoint, each once (two collapse onto one line when a line is deleted). */
+function breakpointLines(state: EditorState): number[] {
+  const lines = new Set<number>();
+  const iter = state.field(breakpointField).iter();
+  for (; iter.value; iter.next()) lines.add(state.doc.lineAt(iter.from).number);
+  return [...lines].sort((a, b) => a - b);
+}
+
+function toggleBreakpointAt(view: EditorView, pos: number): boolean {
+  view.dispatch({ effects: breakpointEffect.of({ toggle: view.state.doc.lineAt(pos).from }) });
+  return true;
+}
+
+const breakpointGutter = [
+  breakpointField,
+  gutter({
+    class: 'cm-bp-gutter',
+    markers: (v) => v.state.field(breakpointField),
+    lineMarker: (view, line) => {
+      let on = false;
+      view.state.field(breakpointField).between(line.from, line.from, () => {
+        on = true;
+      });
+      return on ? null : ghostMarker;
+    },
+    initialSpacer: () => ghostMarker,
+    domEventHandlers: {
+      mousedown: (view, line) => toggleBreakpointAt(view, line.from),
+    },
+  }),
+  // Clicking a line number toggles that line's breakpoint too (the config merges with basicSetup's).
+  lineNumbers({ domEventHandlers: { mousedown: (view, line) => toggleBreakpointAt(view, line.from) } }),
+];
 
 const setTraceLine = StateEffect.define<{ line: number; next?: number } | null>();
 const traceLineField = StateField.define<DecorationSet>({
@@ -93,6 +180,9 @@ export class CodeEditor {
   private indent = new Compartment();
   private readOnly = new Compartment();
   onChange: () => void = () => {};
+  /** Breakpoints were added, removed or moved by an edit. */
+  onBreakpoints: (lines: number[]) => void = () => {};
+  private lastBreakpoints = '';
 
   constructor(parent: HTMLElement, opts: { onRun: () => void; onStop: () => void; extra?: Extension[] }) {
     this.view = new EditorView({
@@ -102,11 +192,13 @@ export class CodeEditor {
         extensions: [
           // Ahead of the snippet keymap's Tab, so a word can be completed inside a template's field.
           Prec.highest(keymap.of([{ key: 'Tab', run: completeWordOnly }])),
+          breakpointGutter,
           basicSetup,
           keymap.of([
             { key: 'Mod-Enter', run: () => (opts.onRun(), true) },
             { key: 'F5', run: () => (opts.onRun(), true), preventDefault: true },
             { key: 'Shift-F5', run: () => (opts.onStop(), true), preventDefault: true },
+            { key: 'F9', run: (v) => toggleBreakpointAt(v, v.state.selection.main.head), preventDefault: true },
             indentWithTab,
           ]),
           this.lang.of([]),
@@ -119,6 +211,12 @@ export class CodeEditor {
           EditorView.contentAttributes.of({ 'aria-label': 'Code editor' }),
           EditorView.updateListener.of((u) => {
             if (u.docChanged) this.onChange();
+            const bps = breakpointLines(u.state);
+            const key = bps.join(',');
+            if (key !== this.lastBreakpoints) {
+              this.lastBreakpoints = key;
+              this.onBreakpoints(bps);
+            }
           }),
           ...(opts.extra ?? []),
         ],
@@ -131,8 +229,18 @@ export class CodeEditor {
   }
 
   set code(text: string) {
-    this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: text }, effects: setTraceLine.of(null) });
+    this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: text }, effects: [setTraceLine.of(null), breakpointEffect.of({ lines: [] })] });
     this.view.dispatch(setDiagnostics(this.view.state, []));
+  }
+
+  /** Lines with a breakpoint, in order. */
+  get breakpoints(): number[] {
+    return breakpointLines(this.view.state);
+  }
+
+  /** Replace the breakpoints (lines past the end are dropped). */
+  setBreakpoints(lines: number[]): void {
+    this.view.dispatch({ effects: breakpointEffect.of({ lines }) });
   }
 
   setLanguage(lang: Language): void {

@@ -31,6 +31,10 @@ internal static partial class Host
     [JSImport("outChars", Module)]
     internal static partial int OutChars();
 
+    /// <summary>A traced run's steps, a JSON array at a time; false once the trace's size budget is spent.</summary>
+    [JSImport("traceSteps", Module)]
+    internal static partial bool TraceSteps(string json);
+
     [JSImport("reportStatus", Module)]
     internal static partial void ReportStatus(string phase, string detail);
 }

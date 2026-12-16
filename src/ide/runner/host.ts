@@ -5,7 +5,7 @@
  * loop, deep recursion, a flood of output — the page is untouched, and a fresh worker is started
  * straight away for the next run.
  */
-import type { FromWorker, RunRequest, ToWorker } from './protocol';
+import type { EndReason, FromWorker, RunRequest, ToWorker } from './protocol';
 import type { Family } from '../languages';
 
 export interface RunEvents {
@@ -15,6 +15,8 @@ export interface RunEvents {
 export interface RunOutcome {
   exitCode: number;
   error?: string;
+  /** Why the program ended, from its worker (absent when the page ended it). */
+  reason?: EndReason;
   /** How the run ended when it did not end by itself. */
   ended?: 'stopped' | 'timeout' | 'limit' | 'crashed';
 }
@@ -110,7 +112,7 @@ export class RunnerHost {
     }
     if (m.type === 'done') {
       if (m.id !== a.id) return;
-      this.end({ exitCode: m.exitCode, error: m.error }, !!this.factories[family].singleUse);
+      this.end({ exitCode: m.exitCode, error: m.error, reason: m.reason }, !!this.factories[family].singleUse);
       return;
     }
     a.events.onMessage(m);

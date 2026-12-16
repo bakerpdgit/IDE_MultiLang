@@ -36,7 +36,8 @@ export interface RunnerExports {
   Compile(language: string, sourcesJson: string): string
   Run(argsJson: string): string
   /** Asks the next Compile for a traced program (0 = no trace). */
-  SetTrace(maxSteps: number): void
+  /** The step limit (0: no trace) and the breakpoint lines as a JSON array. */
+  SetTrace(maxSteps: number, breakpointsJson: string): void
 }
 
 /**

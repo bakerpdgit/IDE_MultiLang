@@ -43,6 +43,6 @@ export async function runAndWait(page: Page, timeout = 90_000): Promise<string> 
   await page.getByRole('button', { name: /^Run/ }).click();
   // The status says how the run ended. (After a traced run the output pane shows the output as it
   // stood at the trace step on screen, so it cannot be waited on.)
-  await expect(page.locator('.mlide-status')).toHaveText(/^(Finished|Exited|Stopped)/, { timeout });
+  await expect(page.locator('.mlide-status')).toHaveText(/^(Finished|Error|Did not compile|The program ended|Ended|Stopped|The runtime failed)/, { timeout });
   return (await page.evaluate(() => (window as unknown as { multicoder: { getOutput(): string } }).multicoder.getOutput())).replace(/\r/g, '');
 }

@@ -8,17 +8,16 @@ namespace DotNetCoder.Tests;
 /// </summary>
 internal static partial class Harness
 {
-    private sealed record Traced(string Out, string Err, JsonElement Result)
+    private sealed record Traced(string Out, string Err, JsonElement Result, JsonElement[] Steps)
     {
         public JsonElement Trace => Result.GetProperty("trace");
-        public JsonElement[] Steps => Trace.GetProperty("steps").EnumerateArray().ToArray();
         public bool HasTrace => Result.TryGetProperty("trace", out _);
         public string? Note => Result.TryGetProperty("traceNote", out var n) ? n.GetString() : null;
     }
 
-    private static Traced? TraceRun(string name, string language, string code, int max = 5000, string[]? stdin = null)
+    private static Traced? TraceRun(string name, string language, string code, int max = 5000, string[]? stdin = null, int[]? breakpoints = null)
     {
-        Runner.SetTrace(max);
+        Runner.SetTrace(max, JsonSerializer.Serialize(breakpoints ?? []));
         try
         {
             var path = language == "vb" ? "/Program.vb" : "/Program.cs";
@@ -28,7 +27,7 @@ internal static partial class Harness
                 if (!success) { Fail(name, $"compilation failed: {diagnostics}"); return null; }
             }
             using var result = JsonDocument.Parse(Runner.Run("[]"));
-            return new Traced(Host.Out.ToString(), Host.Err.ToString(), result.RootElement.Clone());
+            return new Traced(Host.Out.ToString(), Host.Err.ToString(), result.RootElement.Clone(), Host.TraceSteps_.ToArray());
         }
         finally
         {
@@ -266,6 +265,41 @@ internal static partial class Harness
             TraceRun("VB untraceable", "vb", "Module Program\n    Sub Main()\n        On Error Resume Next\n        Console.WriteLine(\"ok\")\n    End Sub\nEnd Module\n"),
             ("output is unchanged", t => t.Out == "ok\n"),
             ("there is a note and no trace", t => t.Note is not null && !t.HasTrace));
+
+        Check("C# trace: static fields appear in a Statics frame",
+            TraceRun("C# statics trace", "csharp", """
+                class Program
+                {
+                    static int count = 1;
+                    static string name = "x";
+                    static void Main()
+                    {
+                        count = 5;
+                        System.Console.WriteLine(count + name);
+                    }
+                }
+                """),
+            ("output is unchanged", t => t.Out == "5x\n" && t.Note is null),
+            ("the last step's first frame is Statics, with the new value", t => Frames(t.Steps.Last()).First() is var st && st.Func == "Statics"
+                && st.Vars.TryGetValue("Program.count", out var c) && Shown(c) == "5" && st.Vars.ContainsKey("Program.name")));
+
+        Check("C# trace: recording starts at the first breakpoint reached",
+            TraceRun("C# breakpoint trace", "csharp", "int t = 0;\nfor (int i = 0; i < 10; i++)\n{\n    t += i;\n}\nConsole.WriteLine(t);\n", breakpoints: [6]),
+            ("output is unchanged", t => t.Out == "45\n"),
+            ("the first step is on the breakpoint line", t => t.Steps.Length > 0 && t.Steps[0].GetProperty("line").GetInt32() == 6),
+            ("the steps before it are counted", t => t.Trace.GetProperty("skipped").GetInt32() > 10));
+
+        Check("C# trace: a breakpoint never reached records nothing",
+            TraceRun("C# breakpoint unreached", "csharp", "Console.WriteLine(1);\n", breakpoints: [40]),
+            ("output is unchanged and nothing recorded", t => t.Out == "1\n" && t.Steps.Length == 0));
+
+        Check("C# trace: an object keeps its id at every step",
+            TraceRun("C# stable ids", "csharp", "var a = new List<int>();\na.Add(1);\na.Add(2);\nConsole.WriteLine(a.Count);\n"),
+            ("every step shows a as the same object", t =>
+            {
+                var ids = t.Steps.Select(s => Frames(s).Last()).Where(f => f.Vars.ContainsKey("a")).Select(f => Shown(f.Vars["a"])).ToArray();
+                return ids.Length > 1 && ids.Distinct().Count() == 1;
+            }));
 
         Case("untraced runs are unaffected after a traced one", "csharp",
             [("/Program.cs", "Console.WriteLine(\"plain\");\n")],

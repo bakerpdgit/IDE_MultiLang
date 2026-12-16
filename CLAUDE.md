@@ -173,6 +173,20 @@ bundle. The secrets are `CLOUDFLARE_API_TOKEN` (Cloudflare Pages: Edit) and `CLO
 - `e2e/embed.spec.ts` serves `dist/` as a second origin through `page.route` and mounts the bundle
   from a third.
 
+### Post-Run Trace Mode (all languages)
+- A replay debugger, not a live one: pausing a program would need the worker to block on the page
+  (SharedArrayBuffer), which the design rules forbid. Stepping over / into / out / continue is worked
+  out on the page from each step's call depth (`trace/debug.ts`).
+- Steps stream to the page as the program runs (`workers/traceSink.ts` → `trace-part`, then
+  `trace-end`), so Stop, timeouts and crashes still leave a trace. A step carries only the heap
+  objects that changed, with a `full` keyframe every 200; `trace/deltas.ts` (`TraceStore`) rebuilds
+  them. Recording stops at the step setting (`RunRequest.traceMaxSteps`, 1,000–50,000) or 64 MB.
+  Object ids must last the whole run in every recorder (deltas and the draggable diagram key on them).
+- With breakpoints (`RunRequest.breakpoints`), recorders count steps but record nothing until a
+  breakpoint line is first reached, and report the count (`skipped`; Java and C++ send `s<n>`).
+- Workers say why a run ended (`done.reason`, `EndReason`); `ending.ts` puts it in words.
+- The editor is read-only in trace mode; Exit / Esc / ✕ / a new run / `setCode` leave it.
+
 ### Tests
 - After a traced run the output pane shows the output as at the trace step on screen (step 0), so e2e
   waits on the status bar (`runAndWait`), not on the output text.
