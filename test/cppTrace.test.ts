@@ -38,16 +38,19 @@ function instrument(code: string): string {
 
 type Step = Omit<TraceStep, 'out'>;
 
-async function trace(code: string, input = '', maxSteps = 5000): Promise<{ steps: Step[]; out: string; err: string; limit: boolean }> {
+async function trace(code: string, input = '', maxSteps = 5000, breakpoints: number[] = []): Promise<{ steps: Step[]; out: string; err: string; limit: boolean; skipped: number }> {
   const session = await Session.create(toolchain);
-  const built = await session.build('main.cpp', tracedProgram(instrument(code), maxSteps));
+  const inst = instrumentCpp(code, parser);
+  if ('reason' in inst) throw new Error(inst.reason);
+  const built = await session.build('main.cpp', tracedProgram(inst.code, maxSteps, { breakpoints, globals: inst.globals }));
   if (!built.ok || !built.program) throw new Error(`traced build failed:\n${built.log}`);
   const steps: Step[] = [];
   let out = '';
   let err = '';
   let limit = false;
+  let skipped = 0;
   const stream = new TraceStream(
-    (json) => steps.push(tidyStep(JSON.parse(json))),
+    (json) => (json.startsWith('s') ? (skipped = Number(json.slice(1))) : steps.push(tidyStep(JSON.parse(json)))),
     () => {
       limit = true;
     },
@@ -64,7 +67,7 @@ async function trace(code: string, input = '', maxSteps = 5000): Promise<{ steps
       return chunk;
     },
   });
-  return { steps, out, err, limit };
+  return { steps, out, err, limit, skipped };
 }
 
 /** A frame's variables as name → shown text (references as `#id`). */
@@ -404,5 +407,21 @@ int main() {
     expect(heap(last, varValue(last, 's'))).toEqual({ name: '"sq"', side: '3' });
     expect(vars(last).t).toBe('20');
     expect(steps.some((s) => s.frames.at(-1)!.func === 'Box<T>::get')).toBe(true);
+  });
+
+  it.skipIf(!haveClang)('shows global variables in a Globals frame', async () => {
+    const { steps } = await trace('#include <iostream>\nint counter = 1;\ndouble rate = 2.5;\nint main() {\n  counter = 7;\n  std::cout << counter;\n}\n');
+    const last = steps[steps.length - 1]!;
+    expect(last.frames[0]!.func).toBe('Globals');
+    expect(vars(last, 0)).toMatchObject({ counter: '7', rate: '2.5' });
+  });
+
+  it.skipIf(!haveClang)('records nothing until a breakpoint line is reached', async () => {
+    const code = '#include <iostream>\nint main() {\n  int t = 0;\n  for (int i = 0; i < 10; i++) {\n    t += i;\n  }\n  std::cout << t;\n}\n';
+    const { steps, skipped, out } = await trace(code, '', 5000, [7]);
+    expect(out).toBe('45');
+    expect(skipped).toBeGreaterThan(10);
+    expect(steps[0]!.line).toBe(7);
+    expect((await trace(code, '', 5000, [99])).steps).toHaveLength(0);
   });
 });

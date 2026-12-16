@@ -33,7 +33,7 @@ public static partial class Exports
 
     /// <summary>Asks the next Compile for a traced program, recording at most this many steps (0 = off).</summary>
     [JSExport]
-    internal static void SetTrace(int maxSteps) => Runner.SetTrace(maxSteps);
+    internal static void SetTrace(int maxSteps, string breakpointsJson) => Runner.SetTrace(maxSteps, breakpointsJson);
 
     /// <summary>Compiles the given sources; returns the diagnostics as JSON.</summary>
     [JSExport]

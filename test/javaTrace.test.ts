@@ -30,10 +30,14 @@ beforeAll(async () => {
   parser.setLanguage(await Language.load('node_modules/tree-sitter-java/tree-sitter-java.wasm'));
 });
 
-function instrument(code: string): string {
+function instrumented(code: string): { code: string; statics: boolean } {
   const r = instrumentJava(code, parser);
   if ('reason' in r) throw new Error(r.reason);
-  return r.code;
+  return r;
+}
+
+function instrument(code: string): string {
+  return instrumented(code).code;
 }
 
 interface Run {
@@ -41,19 +45,23 @@ interface Run {
   limited: boolean;
   stdout: string;
   stderr: string;
+  /** Steps run before the first breakpoint (from the recorder's "s" message). */
+  skipped: number;
 }
 
 /** Compiles the traced program with javac, runs it, and reads the steps back off stderr. */
-function trace(code: string, maxSteps = 5000, input = ''): Run {
+function trace(code: string, maxSteps = 5000, input = '', breakpoints: number[] = []): Run {
   const dir = mkdtempSync(join(tmpdir(), 'mc-java-trace-'));
   try {
-    writeFileSync(join(dir, 'Main.java'), instrument(code));
-    writeFileSync(join(dir, TRACE_SOURCE_PATH), traceSource(maxSteps));
+    const inst = instrumented(code);
+    writeFileSync(join(dir, 'Main.java'), inst.code);
+    writeFileSync(join(dir, TRACE_SOURCE_PATH), traceSource(maxSteps, { breakpoints, statics: inst.statics }));
     const compiled = spawnSync('javac', ['-encoding', 'UTF-8', '-d', dir, join(dir, 'Main.java'), join(dir, TRACE_SOURCE_PATH)], { encoding: 'utf8' });
     if (compiled.status !== 0) throw new Error(`javac refused the traced program:\n${compiled.stderr}\n${instrument(code)}`);
     const ran = spawnSync('java', ['-Dstderr.encoding=UTF-8', '-Dstdout.encoding=UTF-8', '-cp', dir, 'Main'], { encoding: 'utf8', input });
     const steps: TraceStep[] = [];
     let limited = false;
+    let skipped = 0;
     let stderr = '';
     const marker = String.fromCharCode(COMMAND_CHAR) + 'T';
     let rest = ran.stderr;
@@ -64,10 +72,11 @@ function trace(code: string, maxSteps = 5000, input = ''): Run {
       const end = rest.indexOf('\n', at);
       const body = rest.slice(at + 2, end);
       if (body === '!') limited = true;
+      else if (body.startsWith('s')) skipped = Number(body.slice(1));
       else steps.push({ ...(JSON.parse(body) as Omit<TraceStep, 'out'>), out: 0 });
       rest = rest.slice(end + 1);
     }
-    return { steps, limited, stdout: ran.stdout, stderr: stderr + rest };
+    return { steps, limited, skipped, stdout: ran.stdout, stderr: stderr + rest };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -263,5 +272,31 @@ describe.skipIf(!hasJdk)('Java trace under a desktop JDK', () => {
     );
     expect(limited).toBe(true);
     expect(stdout).not.toContain('caught');
+  });
+
+  it('shows static fields in a Statics frame', () => {
+    const { steps } = trace('class Main {\n  static int count = 0;\n  static String name = "a";\n  public static void main(String[] args) {\n    count = 5;\n    System.out.println(count);\n  }\n}\n');
+    const last = steps[steps.length - 1]!;
+    expect(last.frames[0]!.func).toBe('Statics');
+    const st = Object.fromEntries(last.frames[0]!.vars.map(([n, v]) => [n, v.k === 'p' ? v.v : '#']));
+    expect(st['Main.count']).toBe('5');
+    expect(st['Main.name']).toContain('a');
+  });
+
+  it('records nothing until a breakpoint line is reached, then counts from there', () => {
+    const code = 'class Main {\n  public static void main(String[] args) {\n    int t = 0;\n    for (int i = 0; i < 10; i++) {\n      t += i;\n    }\n    System.out.println(t);\n  }\n}\n';
+    const { steps, skipped, stdout } = trace(code, 5000, '', [7]);
+    expect(stdout.trim()).toBe('45');
+    expect(skipped).toBeGreaterThan(10);
+    expect(steps[0]!.line).toBe(7);
+    // A breakpoint never reached: nothing at all.
+    expect(trace(code, 5000, '', [99]).steps).toHaveLength(0);
+  });
+
+  it('keeps an object the same id at every step', () => {
+    const { steps } = trace('class Main {\n  public static void main(String[] args) {\n    int[] a = new int[2];\n    a[0] = 1;\n    a[1] = 2;\n  }\n}\n');
+    const ids = steps.flatMap((st) => st.frames.at(-1)!.vars.filter(([n]) => n === 'a').map(([, v]) => (v.k === 'r' ? v.id : -1)));
+    expect(ids.length).toBeGreaterThan(1);
+    expect(new Set(ids).size).toBe(1);
   });
 });

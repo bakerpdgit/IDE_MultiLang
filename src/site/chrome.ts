@@ -1,4 +1,7 @@
-/** The site's header and its light / dark switch (shared by the IDE page and the Help page). */
+/**
+ * The site's header: its light / dark switch and its ⚙ Settings menu (shared by the IDE page and the
+ * Help page). Both are kept in localStorage.
+ */
 import { h } from '../ide/dom';
 
 type Theme = 'light' | 'dark';
@@ -20,6 +23,54 @@ function setTheme(t: Theme) {
   for (const l of listeners) l(t);
 }
 
+const STEPS_KEY = 'multicoder-trace-steps';
+/** The choices offered for how many steps a trace records. */
+export const TRACE_STEP_CHOICES = [5_000, 20_000, 50_000] as const;
+
+/** The trace step setting, as saved (5,000 when nothing is). */
+export function traceSteps(): number {
+  const n = Number(localStorage.getItem(STEPS_KEY));
+  return (TRACE_STEP_CHOICES as readonly number[]).includes(n) ? n : TRACE_STEP_CHOICES[0];
+}
+
+const stepListeners: ((n: number) => void)[] = [];
+/** Be told when the trace step setting changes. */
+export function onTraceSteps(fn: (n: number) => void): void {
+  stepListeners.push(fn);
+}
+
+function settingsMenu(): HTMLElement {
+  const select = h('select', { id: 'site-trace-steps' }, ...TRACE_STEP_CHOICES.map((n) => h('option', { value: String(n) }, `${n.toLocaleString()} steps`)));
+  select.value = String(traceSteps());
+  select.addEventListener('change', () => {
+    localStorage.setItem(STEPS_KEY, select.value);
+    for (const l of stepListeners) l(Number(select.value));
+  });
+  const panel = h('div', { class: 'site-settings-panel', role: 'dialog', 'aria-label': 'Settings', hidden: true },
+    h('div', { class: 'site-settings-title' }, 'Settings'),
+    h('label', { class: 'site-settings-row', for: 'site-trace-steps' }, h('span', {}, 'Trace records up to'), select),
+    h('p', { class: 'site-settings-hint' }, 'More steps reach further into a long program, but take longer and use more memory. A trace also stops at 64 MB.'),
+  );
+  const btn = h('button', { class: 'site-theme site-settings-btn', title: 'Settings', 'aria-label': 'Settings', 'aria-haspopup': 'dialog', 'aria-expanded': 'false' }, '⚙');
+  const show = (on: boolean) => {
+    panel.hidden = !on;
+    btn.setAttribute('aria-expanded', String(on));
+    if (on) select.focus();
+  };
+  btn.addEventListener('click', () => show(panel.hidden === true));
+  document.addEventListener('pointerdown', (e) => {
+    if (!panel.hidden && !wrap.contains(e.target as Node)) show(false);
+  });
+  panel.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      show(false);
+      btn.focus();
+    }
+  });
+  const wrap = h('div', { class: 'site-settings' }, btn, panel);
+  return wrap;
+}
+
 export function header(page: 'ide' | 'help'): HTMLElement {
   const themeBtn = h('button', { class: 'site-theme', title: 'Switch between light and dark', 'aria-label': 'Switch between light and dark' });
   const label = () => (themeBtn.textContent = document.documentElement.dataset.theme === 'dark' ? '☀' : '☾');
@@ -39,6 +90,7 @@ export function header(page: 'ide' | 'help'): HTMLElement {
     h('nav', { class: 'site-nav' },
       h('a', { href: './', 'aria-current': page === 'ide' ? 'page' : null }, 'Editor'),
       h('a', { href: './help.html', 'aria-current': page === 'help' ? 'page' : null }, 'Help & embedding'),
+      settingsMenu(),
       themeBtn,
     ),
   );

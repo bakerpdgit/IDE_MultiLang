@@ -135,7 +135,7 @@ for (const c of CASES) {
 
       await setCode(page, c.lang, c.broken);
       await runAndWait(page);
-      await expect(page.locator('.mlide-status')).toHaveText(/^Exited with code/);
+      await expect(page.locator('.mlide-status')).toHaveText(/^(Did not compile|Error)/);
       await expect(page.locator('.cm-lintRange-error').first()).toBeVisible();
       const marked = await page.locator('.cm-line').nth(c.errorLine - 1).locator('.cm-lintRange-error').count();
       expect(marked).toBeGreaterThan(0);
@@ -145,7 +145,7 @@ for (const c of CASES) {
       await expect(page.locator('.mlide-status')).toContainText(/Running/, { timeout: 60_000 });
       await page.waitForTimeout(500);
       await page.getByRole('button', { name: /^Stop/ }).click();
-      await expect(page.locator('.mlide-output')).toContainText('[Stopped.');
+      await expect(page.locator('.mlide-output')).toContainText('[Stopped: you pressed Stop');
 
       await setCode(page, c.lang, c.program, 'Bo\n1 1\n');
       const again = await runAndWait(page, 120_000);

@@ -72,6 +72,8 @@ export interface RunCallbacks {
   /** Files the program created, changed or deleted, reported once it ends. */
   onFilesChanged(changes: FileChange[], createdFolders: string[]): void
   onExit(code: number): void
+  /** The program ended with an exception nobody caught: the first line Java would print, and the rest. */
+  onUncaught?(firstLine: string, explained: string): void
   verbose: boolean
   trace?: TraceCallbacks
 }
@@ -741,6 +743,7 @@ async function runGenerated(
     if (!traceLimited) {
       const explained = explainRuntimeError(error, lastThrown)
       callbacks.writeStderr(explained + '\n')
+      callbacks.onUncaught?.(explained.split('\n')[0]!.replace(/^Exception in thread "main" /, ''), explained)
       callbacks.trace?.uncaught(explained.split('\n')[0]!.replace(/^Exception in thread "main" /, ''))
       exitCode = 1
     }

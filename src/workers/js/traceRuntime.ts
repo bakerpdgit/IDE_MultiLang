@@ -3,6 +3,8 @@
  * recording they build: one snapshot of every frame's variables per statement.
  */
 import type { Frame, HeapObject, TraceData, TraceStep, Value } from '../../ide/trace/format';
+import { TraceStore } from '../../ide/trace/deltas';
+import { TraceSink } from '../traceSink';
 
 const MAX_ITEMS = 60;
 const MAX_OBJECTS = 400;
@@ -26,14 +28,36 @@ interface LiveFrame {
 }
 
 export class JsTracer {
-  steps: TraceStep[] = [];
   truncated = false;
   private stack: LiveFrame[] = [{ func: 'Global', get: null, line: 0 }];
+  private readonly sink: TraceSink;
+  /** What the sink sent, when no sink was given (tests). */
+  private readonly store: TraceStore | null = null;
+  private readonly breakpoints: Set<number> | null;
+  /** Recording has begun (at once, or at the first breakpoint reached). */
+  private started: boolean;
+  /** The size budget is spent: the program runs on unrecorded. */
+  private off = false;
+  /** Object ids, kept for the whole run so the same object is the same box at every step. */
+  private readonly ids = new Map<object, number>();
 
   constructor(
     private readonly max: number,
     private readonly outChars: () => number,
-  ) {}
+    opts: { sink?: TraceSink; breakpoints?: number[] } = {},
+  ) {
+    if (opts.sink) this.sink = opts.sink;
+    else {
+      const store = new TraceStore();
+      this.store = store;
+      this.sink = new TraceSink((m) => {
+        if (m.type === 'trace-part') store.append(m.steps);
+        else if (m.type === 'trace-end') store.finish(m);
+      });
+    }
+    this.breakpoints = opts.breakpoints?.length ? new Set(opts.breakpoints) : null;
+    this.started = !this.breakpoints;
+  }
 
   /** The calls the program makes, as globals. */
   api() {
@@ -66,12 +90,18 @@ export class JsTracer {
 
   /** The last step, again, marked as where an uncaught exception ended the run. */
   exception(message: string): void {
-    const last = this.steps[this.steps.length - 1];
-    if (last && !this.truncated) this.steps.push({ ...last, event: 'exception', note: message, out: this.outChars() });
+    if (this.started && !this.truncated && !this.off) this.sink.exception(message, this.outChars());
   }
 
+  /** The run is over: send the rest of the trace. */
+  end(): void {
+    this.sink.end(this.truncated);
+  }
+
+  /** The trace as recorded (only when no sink was given). */
   data(): TraceData {
-    return { steps: this.steps, truncated: this.truncated };
+    this.end();
+    return this.store ? this.store.data() : { steps: [], truncated: this.truncated };
   }
 
   private top(): LiveFrame {
@@ -90,21 +120,31 @@ export class JsTracer {
   }
 
   private record(line: number, event: TraceStep['event'], note?: string): void {
-    if (this.steps.length >= this.max) {
+    if (this.off) return;
+    if (!this.started) {
+      if (!this.breakpoints!.has(line)) {
+        this.sink.skipped++;
+        return;
+      }
+      this.started = true;
+    }
+    if (this.sink.recorded >= this.max) {
       this.truncated = true;
       throw new TraceLimit();
     }
-    const snap = new Snapshot();
+    const snap = new Snapshot(this.ids);
     const frames: Frame[] = this.stack.map((f) => ({ func: f.func, vars: f.get ? snap.vars(f.get) : [] }));
     const step: TraceStep = { line, event, frames, heap: snap.heap, out: this.outChars() };
     if (note) step.note = note;
-    this.steps.push(step);
+    if (!this.sink.add(step)) this.off = true;
   }
 }
 
 class Snapshot {
   heap: Record<number, HeapObject> = {};
-  private ids = new Map<object, number>();
+  private count = 0;
+
+  constructor(private readonly ids: Map<object, number>) {}
 
   vars(get: Getter): [string, Value][] {
     let holder: Record<string, unknown>;
@@ -145,11 +185,14 @@ class Snapshot {
     }
     if (v === null) return { k: 'p', t: 'null', v: 'null' };
     const obj = v as object;
-    const known = this.ids.get(obj);
-    if (known) return { k: 'r', id: known };
-    if (this.ids.size >= MAX_OBJECTS) return { k: 'p', t: 'object', v: '…' };
-    const id = this.ids.size + 1;
-    this.ids.set(obj, id);
+    let id = this.ids.get(obj);
+    if (id !== undefined && this.heap[id]) return { k: 'r', id };
+    if (this.count >= MAX_OBJECTS) return { k: 'p', t: 'object', v: '…' };
+    this.count++;
+    if (id === undefined) {
+      id = this.ids.size + 1;
+      this.ids.set(obj, id);
+    }
     const proto = Object.getPrototypeOf(obj);
     const t = Array.isArray(obj) ? 'Array' : (proto?.constructor?.name ?? 'Object');
     const box: HeapObject = { t };

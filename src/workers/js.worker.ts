@@ -10,13 +10,13 @@
  * still delivering lines, no stdin listeners waiting for data — as Node's event loop would.
  */
 import { Parser } from 'acorn';
-import type { RunFile, RunRequest } from '../ide/runner/protocol';
+import type { EndReason, RunFile, RunRequest } from '../ide/runner/protocol';
 import { RESULT_MAX_FILE_BYTES, RESULT_MAX_FILES } from '../ide/runner/protocol';
-import { TRACE_MAX_STEPS } from '../ide/trace/format';
 import { PARSE_OPTIONS, instrumentJs } from '../ide/trace/jsInstrument';
 import { InputQueue, Output, OutputLimitError, fromUtf8, onMessages, post, utf8 } from './common';
 import { format, inspect } from './js/inspect';
 import { JsTracer, TraceLimit } from './js/traceRuntime';
+import { TraceSink } from './traceSink';
 
 class ExitSignal {
   constructor(readonly code: number) {}
@@ -40,7 +40,8 @@ function run(id: number, req: RunRequest): void {
   let pending = 0;
   let exitCode = 0;
   const timers = new Map<number, 'timeout' | 'interval'>();
-  const tracer = req.trace ? new JsTracer(TRACE_MAX_STEPS, () => out.chars) : null;
+  const tracer = req.trace ? new JsTracer(req.traceMaxSteps, () => out.chars, { sink: new TraceSink(post), breakpoints: req.breakpoints }) : null;
+  let reason: EndReason | undefined;
 
   const writeOut = (s: string) => out.write('out', s);
   const writeErr = (s: string) => out.write('err', s);
@@ -61,13 +62,16 @@ function run(id: number, req: RunRequest): void {
       } catch {
         /* capped */
       }
-    } else exitCode = code;
+    } else {
+      exitCode = code;
+      reason ??= code === 0 ? { kind: 'ok' } : { kind: 'exit', code };
+    }
     try {
       out.flush();
     } catch {
       /* capped */
     }
-    if (tracer) post({ type: 'trace', trace: tracer.data() });
+    tracer?.end();
     const result: RunFile[] = [];
     const skipped: string[] = [];
     for (const [name, data] of [...files].sort(([a], [b]) => a.localeCompare(b))) {
@@ -75,7 +79,7 @@ function run(id: number, req: RunRequest): void {
       else result.push({ name, data: data.slice() });
     }
     post({ type: 'files', files: result, skipped });
-    post({ type: 'done', id, exitCode });
+    post({ type: 'done', id, exitCode, reason });
   };
 
   /** Run something on the program's behalf, ending the run as Node would if it throws. */
@@ -94,7 +98,8 @@ function run(id: number, req: RunRequest): void {
     if (e instanceof OutputLimitError) return finish(1);
     if (e instanceof TraceLimit) {
       out.flush();
-      post({ type: 'info', s: `\n[Trace stopped the program after ${TRACE_MAX_STEPS.toLocaleString()} steps]\n` });
+      post({ type: 'info', s: `\n[Trace stopped the program after ${req.traceMaxSteps.toLocaleString()} steps]\n` });
+      reason = { kind: 'trace-limit', steps: req.traceMaxSteps };
       return finish(1);
     }
     tracer?.exception(e instanceof Error ? `${e.name}: ${e.message}` : String(e));
@@ -123,7 +128,11 @@ function run(id: number, req: RunRequest): void {
       text = `${e.name}: ${e.message}\n${frames.join('\n')}`;
       const first = /main\.js:(\d+):(\d+)/.exec(e.stack ?? '');
       if (first) post({ type: 'diagnostics', items: [{ line: Number(first[1]), severity: 'error', message: `${e.name}: ${e.message}` }] });
-    } else text = `Uncaught ${inspect(e)}`;
+      reason = { kind: 'exception', name: e.name, message: e.message, line: first ? Number(first[1]) : undefined };
+    } else {
+      text = `Uncaught ${inspect(e)}`;
+      reason = { kind: 'exception', name: 'Uncaught', message: inspect(e) };
+    }
     out.flush();
     out.write('err', `${text.trimEnd()}\n`);
   };
@@ -484,6 +493,7 @@ function run(id: number, req: RunRequest): void {
     const msg = err.message.replace(/\s*\(\d+:\d+\)$/, '');
     post({ type: 'diagnostics', items: [{ line: err.loc?.line ?? 1, col: (err.loc?.column ?? 0) + 1, severity: 'error', message: `SyntaxError: ${msg}` }] });
     out.write('err', `main.js:${err.loc?.line ?? 1}\nSyntaxError: ${msg}\n`);
+    reason = { kind: 'compile', errors: 1, first: `SyntaxError: ${msg}`, line: err.loc?.line ?? 1 };
     return finish(1);
   }
 

@@ -40,6 +40,8 @@ export interface BootCallbacks {
   readLine(): string | null
   /** Characters the run has written so far, for a trace step. */
   outChars(): number
+  /** A traced run's steps, a JSON array at a time; false once no more are wanted. */
+  traceSteps(json: string): boolean
   onReferenceProgress(loaded: number, total: number): void
   /** Turn on the runtime's own verbose logging. */
   verbose: boolean
@@ -98,6 +100,7 @@ export async function bootDotnetRuntime(
     writeStderr: callbacks.writeStderr,
     readLine: callbacks.readLine,
     outChars: callbacks.outChars,
+    traceSteps: callbacks.traceSteps,
     // .NET reports progress as free text; it does not get to pick a UI phase.
     reportStatus: (name: string, detail: string) => {
       if (callbacks.verbose) console.log(`[dotnetcoder] runtime: ${name}${detail ? ' — ' + detail : ''}`)

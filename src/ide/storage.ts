@@ -62,6 +62,7 @@ export const keys = (problemId: string) => ({
   lang: `${problemId}:lang`,
   input: `${problemId}:input`,
   files: `${problemId}:files`,
+  breakpoints: (lang: string) => `${problemId}:breakpoints:${lang}`,
 });
 
 /** Settings shared by every problem. */
@@ -70,4 +71,5 @@ export const SETTINGS = {
   trace: 'ui:trace',
   echo: 'ui:echo',
   theme: 'ui:theme',
+  traceToolbar: 'ui:traceToolbar',
 } as const;

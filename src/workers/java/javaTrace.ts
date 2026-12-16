@@ -18,6 +18,9 @@
  *   `completesNormally` is sure the end is reachable: javac refuses an unreachable statement;
  * - each class and record: `implements __McFields` and two methods listing its fields, so the
  *   recorder can show an object without reflection (TeaVM has little);
+ * - each class and record with static fields (not inside a method): a `static { __McTrace.s(…) }`
+ *   block last in its body, registering a supplier of those fields when the class is initialised,
+ *   so every step shows a "Statics" frame with them (as `Class.field`) once the class exists;
  * - a single statement where a block could be (`if (a) b;`) gets braces, so it can be preceded.
  *
  * Anything this gets wrong shows up as a compile error in the traced source, and the worker then
@@ -96,7 +99,7 @@ const DECLARATIONS = new Set([...CLASS_LIKE, 'interface_declaration', 'enum_decl
  * The traced source, or a reason it cannot be traced. The result has the same number of lines as
  * the input, each holding the same code.
  */
-export function instrumentJava(code: string, parser: JavaTraceParser): { code: string } | { reason: string } {
+export function instrumentJava(code: string, parser: JavaTraceParser): { code: string; statics: boolean } | { reason: string } {
   const tree = parser.parse(code);
   if (!tree) return { reason: 'the program could not be read' };
   try {
@@ -105,7 +108,8 @@ export function instrumentJava(code: string, parser: JavaTraceParser): { code: s
     if (root.namedChildren.some((n) => n?.type === 'package_declaration')) {
       return { reason: 'Trace does not follow a program with a package declaration' };
     }
-    return { code: new JavaInstrumenter(code, root).run() };
+    const inst = new JavaInstrumenter(code, root);
+    return { code: inst.run(), statics: inst.statics };
   } finally {
     tree.delete();
   }
@@ -117,6 +121,8 @@ class JavaInstrumenter {
   private readonly scopes: Scope[] = [];
   /** Every class and record the file declares: those get `__mcFields()`. */
   private readonly userClasses = new Set<string>();
+  /** Some class registers static fields: every step then carries a Statics frame. */
+  statics = false;
 
   constructor(
     private readonly code: string,
@@ -510,8 +516,34 @@ class JavaInstrumenter {
     const list = inherits ? `__McTrace.cat(super.__mcFields(), ${own})` : own;
     this.insert(
       body.endIndex - 1,
-      ` public Object[] __mcFields() { return ${list}; } public String __mcType() { return ${JSON.stringify(name)}; } `,
+      ` public Object[] __mcFields() { return ${list}; } public String __mcType() { return ${JSON.stringify(name)}; } ${this.staticsBlock(node, body, name)}`,
     );
+  }
+
+  /**
+   * A static block, last in the class so it runs after every static field's initializer, handing
+   * the recorder the class's static fields. Not for a class declared inside a method or lambda.
+   */
+  private staticsBlock(node: Node, body: Node, name: string): string {
+    for (let p = node.parent; p; p = p.parent) {
+      if (p.type === 'method_declaration' || p.type === 'constructor_declaration' || p.type === 'lambda_expression' || p.type === 'object_creation_expression') return '';
+    }
+    const names: string[] = [];
+    const values: string[] = [];
+    for (const member of body.namedChildren) {
+      if (member?.type !== 'field_declaration' || !hasModifier(member, 'static')) continue;
+      const type = member.childForFieldName('type');
+      for (const d of member.childrenForFieldName('declarator')) {
+        const n = d?.childForFieldName('name');
+        if (!n || n.text.startsWith('__')) continue;
+        const prim = primitive(type, d!.childForFieldName('dimensions'));
+        names.push(JSON.stringify(`${name}.${n.text}${prim ? `:${prim}` : ''}`));
+        values.push(`${name}.${n.text}`);
+      }
+    }
+    if (!names.length) return '';
+    this.statics = true;
+    return `static { __McTrace.s(new String[]{${names.join(', ')}}, () -> new Object[]{${values.join(', ')}}); } `;
   }
 }
 
@@ -607,7 +639,8 @@ function primitive(type: Node | null, dims: Node | null): string | null {
  * JSON (without `out`, which the host adds), a newline. Objects get the same id for the whole run,
  * so the same list is the same box at every step.
  */
-export function traceSource(maxSteps: number): string {
+export function traceSource(maxSteps: number, opts: { breakpoints?: number[]; statics?: boolean } = {}): string {
+  const bps = (opts.breakpoints ?? []).filter((n) => Number.isInteger(n) && n > 0);
   return `
 interface __McFields {
     Object[] __mcFields();
@@ -620,6 +653,12 @@ final class ${TRACE_LIMIT_CLASS} extends Error {
 
 final class __McTrace {
     private static final int MAX = ${maxSteps};
+    private static final int[] BREAKPOINTS = {${bps.join(', ')}};
+    private static final boolean STATICS = ${opts.statics ? 'true' : 'false'};
+    private static boolean started = BREAKPOINTS.length == 0;
+    private static int skipped;
+    private static final java.util.ArrayList<String[]> staticNames = new java.util.ArrayList<>();
+    private static final java.util.ArrayList<java.util.function.Supplier<Object[]>> staticValues = new java.util.ArrayList<>();
     private static final int ITEMS = 60;
     private static final int OBJECTS = 400;
     private static final int CHARS = 200;
@@ -645,6 +684,34 @@ final class __McTrace {
 
     public static void x() {
         if (!busy && !stack.isEmpty()) stack.remove(stack.size() - 1);
+    }
+
+    /** A class's static fields, registered as it is initialised. */
+    public static void s(String[] names, java.util.function.Supplier<Object[]> values) {
+        staticNames.add(names);
+        staticValues.add(values);
+    }
+
+    private static Frame statics() {
+        Frame f = new Frame("Statics");
+        java.util.ArrayList<String> names = new java.util.ArrayList<>();
+        java.util.ArrayList<Object> values = new java.util.ArrayList<>();
+        for (int c = 0; c < staticNames.size(); c++) {
+            Object[] v;
+            try {
+                v = staticValues.get(c).get();
+            } catch (Throwable t) {
+                continue;
+            }
+            String[] n = staticNames.get(c);
+            for (int i = 0; i < n.length && i < v.length; i++) {
+                names.add(n[i]);
+                values.add(v[i]);
+            }
+        }
+        f.names = names.toArray(new String[0]);
+        f.values = values.toArray();
+        return f;
     }
 
     public static void l(int line, String[] names, Object[] values) {
@@ -698,6 +765,16 @@ final class __McTrace {
     }
 
     private static void record(int line, String event, String note) {
+        if (!started) {
+            boolean hit = false;
+            for (int b : BREAKPOINTS) if (b == line) hit = true;
+            if (!hit) {
+                skipped++;
+                return;
+            }
+            started = true;
+            send("s" + skipped);
+        }
         if (steps >= MAX) {
             send("!");
             throw new ${TRACE_LIMIT_CLASS}();
@@ -734,8 +811,11 @@ final class __McTrace {
         queued = new java.util.IdentityHashMap<>();
         StringBuilder sb = new StringBuilder();
         sb.append("{\\"line\\":").append(line).append(",\\"event\\":\\"").append(event).append("\\",\\"frames\\":[");
-        for (int f = 0; f < stack.size(); f++) {
-            Frame frame = stack.get(f);
+        java.util.ArrayList<Frame> all = new java.util.ArrayList<>();
+        if (STATICS) all.add(statics());
+        all.addAll(stack);
+        for (int f = 0; f < all.size(); f++) {
+            Frame frame = all.get(f);
             if (f > 0) sb.append(',');
             sb.append("{\\"func\\":");
             str(sb, frame.func);

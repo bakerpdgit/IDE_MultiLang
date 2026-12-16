@@ -10,10 +10,11 @@
  * the first time Trace is on) and compiled with the recorder. If javac will not take the traced
  * source, the program runs again untraced with a note.
  */
-import type { Diagnostic, RunFile, RunRequest } from '../ide/runner/protocol';
+import type { Diagnostic, EndReason, RunFile, RunRequest } from '../ide/runner/protocol';
 import { RESULT_MAX_FILE_BYTES, RESULT_MAX_FILES } from '../ide/runner/protocol';
-import { TRACE_MAX_STEPS, type TraceStep } from '../ide/trace/format';
+import type { TraceStep } from '../ide/trace/format';
 import { InputQueue, Output, OutputLimitError, onMessages, post } from './common';
+import { TraceSink } from './traceSink';
 import { bootJavaToolchain, describeError, type Toolchain } from './java/bootRuntime';
 import { compileAndRun, type RunRequest as JavaRunRequest, type TraceCallbacks } from './java/javaPipeline';
 import { instrumentJava, TRACE_SOURCE_PATH, traceSource } from './java/javaTrace';
@@ -96,30 +97,31 @@ async function run(id: number, req: RunRequest): Promise<void> {
   };
 
   // The trace: the steps the recorder sends, stamped with how much output there was by then.
-  const steps: Omit<TraceStep, 'out'>[] = [];
-  const outAt: number[] = [];
+  const sink = req.trace ? new TraceSink(post) : null;
   let truncated = false;
+  let reason: EndReason | undefined;
+  const compileErrors: Diagnostic[] = [];
   const traceCallbacks: TraceCallbacks = {
     step: (json) => {
-      steps.push(JSON.parse(json) as Omit<TraceStep, 'out'>);
-      outAt.push(out.chars);
+      if (!sink) return;
+      // `s` + the number of steps run before the first breakpoint, when recording begins there.
+      if (json.startsWith('s')) sink.skipped = Number(json.slice(1)) || 0;
+      else sink.add({ ...(JSON.parse(json) as Omit<TraceStep, 'out'>), out: out.chars });
     },
     limit: () => {
       truncated = true;
     },
-    uncaught: (message) => {
-      const last = steps[steps.length - 1];
-      if (!last) return;
-      steps.push({ ...last, event: 'exception', note: message });
-      outAt.push(out.chars);
-    },
+    uncaught: (message) => sink?.exception(message, out.chars),
   };
   if (req.trace) {
     try {
       post({ type: 'status', text: 'Preparing the trace…' });
       const traced = instrumentJava(req.code, await loadTraceParser(base, 'tree-sitter-java.wasm'));
       if ('code' in traced) {
-        request.trace = { sources: [{ path, text: traced.code }], recorder: { path: TRACE_SOURCE_PATH, text: traceSource(TRACE_MAX_STEPS) } };
+        request.trace = {
+          sources: [{ path, text: traced.code }],
+          recorder: { path: TRACE_SOURCE_PATH, text: traceSource(req.traceMaxSteps, { breakpoints: req.breakpoints, statics: traced.statics }) },
+        };
       } else if (!/syntax error/.test(traced.reason)) {
         notes.push(`[${traced.reason}, so it ran without one]`);
       }
@@ -142,7 +144,16 @@ async function run(id: number, req: RunRequest): Promise<void> {
           else if (phase === 'generating') post({ type: 'status', text: 'Building…' });
           else if (phase === 'running') post({ type: 'status', text: 'Running…' });
         },
-        onDiagnostics: (diags) => reportDiagnostics(diags, path, out, seen),
+        onDiagnostics: (diags) => {
+          const mine = reportDiagnostics(diags, path, out, seen);
+          compileErrors.splice(0, compileErrors.length, ...mine.filter((d) => d.severity === 'error'));
+        },
+        onUncaught: (first, explained) => {
+          const at = /\(\w+\.java:(\d+)\)/.exec(explained);
+          const m = /^([\w.$]+)(?::\s*(.*))?$/.exec(first);
+          const name = (m?.[1] ?? first).split('.').pop()!;
+          reason = { kind: 'exception', name, message: m?.[2], line: at ? Number(at[1]) : undefined };
+        },
         onMainClasses: () => {},
         writeStdout: (s) => out.write('out', s),
         writeStderr: (s) => out.write('err', s),
@@ -173,9 +184,14 @@ async function run(id: number, req: RunRequest): Promise<void> {
       // A program that does not compile says so itself; one that does ran without its trace.
       if (outcome === 'ran') notes.push('[Trace could not follow this program, so it ran without one]');
     }
+    if (outcome === 'failed' && compileErrors.length) {
+      const first = compileErrors[0]!;
+      reason = { kind: 'compile', errors: compileErrors.length, first: first.message, line: first.line };
+    }
     if (truncated) {
       exitCode = 0;
-      notes.push(`[Trace stopped the program after ${TRACE_MAX_STEPS.toLocaleString()} steps]`);
+      reason = { kind: 'trace-limit', steps: req.traceMaxSteps };
+      notes.push(`[Trace stopped the program after ${req.traceMaxSteps.toLocaleString()} steps]`);
     }
   } catch (e) {
     if (!(e instanceof OutputLimitError)) {
@@ -191,14 +207,15 @@ async function run(id: number, req: RunRequest): Promise<void> {
   for (const s of notes) post({ type: 'info', s: `
 ${s}
 ` });
-  if (steps.length) post({ type: 'trace', trace: { steps: steps.map((s, i) => ({ ...s, out: outAt[i]! })), truncated } });
+  sink?.end(truncated);
   const all: RunFile[] = files ?? req.files;
   const kept = all.filter((f) => f.data.length <= RESULT_MAX_FILE_BYTES).slice(0, RESULT_MAX_FILES);
   post({ type: 'files', files: kept.map((f) => ({ name: f.name, data: f.data.slice() })), skipped: all.filter((f) => !kept.includes(f)).map((f) => f.name) });
-  post({ type: 'done', id, exitCode });
+  reason ??= exitCode === 0 ? { kind: 'ok' } : { kind: 'exit', code: exitCode };
+  post({ type: 'done', id, exitCode, reason });
 }
 
-function reportDiagnostics(diags: CompilerDiagnostic[], path: string, out: Output, seen: Set<string>) {
+function reportDiagnostics(diags: CompilerDiagnostic[], path: string, out: Output, seen: Set<string>): Diagnostic[] {
   const mine: Diagnostic[] = [];
   for (const d of diags) {
     if (d.file === path || d.file === path.slice(1)) {
@@ -218,4 +235,5 @@ function reportDiagnostics(diags: CompilerDiagnostic[], path: string, out: Outpu
     seen.add(text);
     out.write('err', text);
   }
+  return mine;
 }

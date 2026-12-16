@@ -9,10 +9,11 @@
  * Files are mounted at `/` (the runtime's working directory) so "data.txt" and "/data.txt" are the
  * same file; see dotnet/memfsBridge.ts.
  */
-import type { Diagnostic, RunFile, RunRequest } from '../ide/runner/protocol';
+import type { Diagnostic, EndReason, RunFile, RunRequest } from '../ide/runner/protocol';
 import { RESULT_MAX_FILE_BYTES, RESULT_MAX_FILES } from '../ide/runner/protocol';
-import { TRACE_MAX_STEPS, type TraceData } from '../ide/trace/format';
+import type { TraceStep } from '../ide/trace/format';
 import { InputQueue, Output, OutputLimitError, onMessages, post } from './common';
+import { TraceSink } from './traceSink';
 import { bootDotnetRuntime, describeError, type BootedRuntime } from './dotnet/bootRuntime';
 import { prepareDotnetWorkerEnvironment, type DotnetWorkerScope } from './dotnet/workerEnvironment';
 import { clearMount, mountFiles, walkMount } from './dotnet/memfsBridge';
@@ -21,7 +22,7 @@ import { clearMount, mountFiles, walkMount } from './dotnet/memfsBridge';
 prepareDotnetWorkerEnvironment(self as unknown as DotnetWorkerScope);
 
 /** The run in progress: where the runtime's console callbacks go. */
-let current: { out: Output; input: InputQueue; echo: boolean } | null = null;
+let current: { out: Output; input: InputQueue; echo: boolean; sink: TraceSink | null } | null = null;
 let booted: Promise<BootedRuntime> | null = null;
 
 const STEPS: Record<string, string> = {
@@ -47,6 +48,12 @@ function boot(base: string): Promise<BootedRuntime> {
       return line;
     },
     outChars: () => current?.out.chars ?? 0,
+    traceSteps: (json) => {
+      const sink = current?.sink;
+      if (!sink) return false;
+      for (const step of JSON.parse(json) as TraceStep[]) if (!sink.add(step)) return false;
+      return true;
+    },
     onReferenceProgress: (loaded, total) => post({ type: 'status', text: `Loading the .NET libraries… ${loaded}/${total}` }),
   });
   return booted;
@@ -84,15 +91,17 @@ async function run(id: number, req: RunRequest): Promise<void> {
   const lang = req.lang === 'vb' ? 'vb' : 'csharp';
   const fileName = lang === 'vb' ? 'Program.vb' : 'Program.cs';
   const out = new Output();
-  current = { out, input: new InputQueue(req.input), echo: req.echo };
+  const sink = req.trace ? new TraceSink(post) : null;
+  current = { out, input: new InputQueue(req.input), echo: req.echo, sink };
   let exitCode = 0;
   let files: RunFile[] = req.files;
-  let trace: TraceData | undefined;
+  let traceEnd: { truncated: boolean; skipped?: number } | undefined;
+  let reason: EndReason | undefined;
   const notes: string[] = [];
 
   try {
     post({ type: 'status', text: 'Compiling…' });
-    rt.runner.SetTrace(req.trace ? TRACE_MAX_STEPS : 0);
+    rt.runner.SetTrace(req.trace ? req.traceMaxSteps : 0, JSON.stringify(req.breakpoints));
     const compiled = JSON.parse(rt.runner.Compile(lang, JSON.stringify([{ path: `/${fileName}`, text: req.code }]))) as CompileResult;
     const mine: Diagnostic[] = [];
     for (const d of compiled.diagnostics) {
@@ -107,6 +116,8 @@ async function run(id: number, req: RunRequest): Promise<void> {
         for (const d of compiled.diagnostics.filter((x) => x.severity === 'error')) out.write('err', `error ${d.id}: ${d.message}\n`);
       }
       exitCode = 1;
+      const errors = mine.filter((x) => x.severity === 'error');
+      reason = { kind: 'compile', errors: Math.max(1, errors.length), first: errors[0]?.message, line: errors[0]?.line };
     } else {
       const fs = rt.fs;
       if (fs) {
@@ -115,12 +126,19 @@ async function run(id: number, req: RunRequest): Promise<void> {
         if (mounted.skipped.length) post({ type: 'info', s: `These files share a name with a .NET folder and were not given to the program: ${mounted.skipped.join(', ')}\n` });
       }
       post({ type: 'status', text: 'Running…' });
-      const result = JSON.parse(rt.runner.Run('[]')) as { exitCode: number; error?: string | null; trace?: TraceData; traceNote?: string; traceStopped?: boolean };
+      const result = JSON.parse(rt.runner.Run('[]')) as { exitCode: number; error?: string | null; trace?: { truncated: boolean; skipped?: number }; traceNote?: string; traceStopped?: boolean };
       exitCode = result.exitCode;
-      trace = result.trace;
-      if (result.traceStopped) notes.push(`
-[Trace stopped the program after ${TRACE_MAX_STEPS.toLocaleString()} steps]
+      traceEnd = result.trace;
+      if (result.traceStopped) {
+        reason = { kind: 'trace-limit', steps: req.traceMaxSteps };
+        notes.push(`
+[Trace stopped the program after ${req.traceMaxSteps.toLocaleString()} steps]
 `);
+      } else if (result.error) {
+        const m = /^Unhandled exception: ([\w.`]+): ?([^\n]*)/.exec(result.error);
+        const at = /:line (\d+)/.exec(result.error);
+        if (m) reason = { kind: 'exception', name: m[1]!.split('.').pop()!, message: m[2], line: at ? Number(at[1]) : undefined };
+      }
       if (result.traceNote) notes.push(`
 [${result.traceNote}]
 `);
@@ -144,8 +162,12 @@ async function run(id: number, req: RunRequest): Promise<void> {
     /* capped */
   }
   for (const s of notes) post({ type: 'info', s });
-  if (trace) post({ type: 'trace', trace });
+  if (sink) {
+    sink.skipped = traceEnd?.skipped ?? 0;
+    sink.end(!!traceEnd?.truncated);
+  }
   const kept = files.filter((f) => f.data.length <= RESULT_MAX_FILE_BYTES).slice(0, RESULT_MAX_FILES);
   post({ type: 'files', files: kept.map((f) => ({ name: f.name, data: f.data.slice() })), skipped: files.filter((f) => !kept.includes(f)).map((f) => f.name) });
-  post({ type: 'done', id, exitCode });
+  reason ??= exitCode === 0 ? { kind: 'ok' } : { kind: 'exit', code: exitCode };
+  post({ type: 'done', id, exitCode, reason });
 }

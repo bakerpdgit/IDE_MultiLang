@@ -25,6 +25,8 @@
   --mlide-trace-line: rgba(255, 196, 0, 0.28);
   --mlide-trace-done: rgba(31, 157, 85, 0.12);
   --mlide-changed: rgba(255, 196, 0, 0.3);
+  --mlide-breakpoint: #e0353b;
+  --mlide-shadow: 0 6px 24px rgba(20, 30, 50, 0.18);
   --mlide-tok-keyword: #8a3ffc;
   --mlide-tok-string: #0b7a3e;
   --mlide-tok-number: #b35c00;
@@ -36,6 +38,7 @@
   --mlide-tok-meta: #a1477a;
   --mlide-tok-punct: #4d5566;
 
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -71,6 +74,8 @@
   --mlide-selection: rgba(109, 147, 255, 0.3);
   --mlide-trace-line: rgba(255, 196, 0, 0.2);
   --mlide-changed: rgba(255, 196, 0, 0.22);
+  --mlide-breakpoint: #ff5c61;
+  --mlide-shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
   --mlide-tok-keyword: #c792ea;
   --mlide-tok-string: #a5d6a7;
   --mlide-tok-number: #f7b267;
@@ -703,19 +708,218 @@
   color: var(--mlide-accent);
   font-size: 11px;
 }
+.mlide-trace-heap {
+  position: relative;
+  min-height: 24px;
+}
 .mlide-heap-obj {
-  display: inline-block;
-  vertical-align: top;
-  margin: 0 10px 10px 0;
+  position: absolute;
+  left: 0;
+  top: 0;
   border: 1px solid var(--mlide-border);
   border-radius: 6px;
   background: var(--mlide-panel);
-  max-width: 100%;
+  max-width: 420px;
+}
+.mlide-heap-pinned {
+  border-style: dashed;
+  border-color: var(--mlide-muted);
+}
+.mlide-heap-dragging {
+  box-shadow: var(--mlide-shadow);
+  z-index: 2;
 }
 .mlide-heap-type {
   font: 600 11px var(--mlide-mono);
   color: var(--mlide-muted);
   padding: 2px 6px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  border-radius: 6px 6px 0 0;
+}
+.mlide-heap-type:focus-visible {
+  outline: 2px solid var(--mlide-accent);
+  outline-offset: -2px;
+}
+.mlide-heap-dragging .mlide-heap-type {
+  cursor: grabbing;
+}
+
+/* the Diagram / Variables switch */
+.mlide-subtabs {
+  display: inline-flex;
+  border: 1px solid var(--mlide-border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.mlide-subtab {
+  font: inherit;
+  font-size: 12.5px;
+  border: none;
+  background: none;
+  color: var(--mlide-muted);
+  padding: 3px 10px;
+  cursor: pointer;
+}
+.mlide-subtab + .mlide-subtab {
+  border-left: 1px solid var(--mlide-border);
+}
+.mlide-subtab-on {
+  background: var(--mlide-accent);
+  color: var(--mlide-on-accent);
+}
+
+/* ── the Variables view ── */
+.mlide-insp {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: grid;
+  grid-template-columns: minmax(140px, 0.6fr) minmax(0, 1.4fr);
+  gap: 16px;
+  padding: 8px 10px 16px;
+  align-items: start;
+}
+.mlide-insp-section {
+  margin-bottom: 12px;
+}
+.mlide-insp-stack {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.mlide-insp-frame {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  font: 12.5px var(--mlide-mono);
+  text-align: left;
+  color: var(--mlide-text);
+  background: var(--mlide-panel);
+  border: 1px solid var(--mlide-border);
+  border-radius: 5px;
+  padding: 3px 8px;
+  margin-bottom: 4px;
+  cursor: pointer;
+}
+.mlide-insp-frame-on {
+  border-color: var(--mlide-accent);
+  box-shadow: inset 3px 0 0 var(--mlide-accent);
+}
+.mlide-insp-line {
+  color: var(--mlide-muted);
+  white-space: nowrap;
+}
+.mlide-insp-tree {
+  font: 12.5px/1.5 var(--mlide-mono);
+}
+.mlide-insp-row {
+  display: flex;
+  align-items: baseline;
+  padding: 0 4px;
+  border-radius: 3px;
+  white-space: nowrap;
+}
+.mlide-insp-twisty {
+  width: 16px;
+  flex: none;
+  font: inherit;
+  border: none;
+  background: none;
+  color: var(--mlide-muted);
+  padding: 0;
+  cursor: pointer;
+}
+.mlide-insp-name {
+  color: var(--mlide-tok-property);
+  font-weight: 600;
+}
+.mlide-insp-eq {
+  color: var(--mlide-muted);
+  white-space: pre;
+}
+.mlide-insp-summary {
+  color: var(--mlide-muted);
+}
+.mlide-insp-kids {
+  margin-left: 16px;
+  border-left: 1px solid var(--mlide-border);
+  padding-left: 2px;
+}
+
+/* ── the floating Post-Run Trace Mode toolbar ── */
+.mlide-ttb {
+  position: absolute;
+  z-index: 20;
+  min-width: 300px;
+  max-width: calc(100% - 8px);
+  background: var(--mlide-panel);
+  border: 1px solid var(--mlide-accent);
+  border-radius: 8px;
+  box-shadow: var(--mlide-shadow);
+  font-size: 13px;
+}
+.mlide-ttb-head {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--mlide-border);
+}
+.mlide-ttb-title {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  font-weight: 700;
+  font-size: 12.5px;
+  cursor: move;
+  user-select: none;
+  touch-action: none;
+}
+.mlide-ttb-grip {
+  color: var(--mlide-muted);
+}
+.mlide-ttb-close {
+  font: inherit;
+  border: none;
+  background: none;
+  color: var(--mlide-muted);
+  padding: 4px 10px;
+  cursor: pointer;
+  border-radius: 0 8px 0 0;
+}
+.mlide-ttb-close:hover {
+  color: var(--mlide-error);
+}
+.mlide-ttb-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px 2px;
+}
+.mlide-ttb-btn {
+  min-width: 30px;
+  padding: 3px 6px;
+  font-family: var(--mlide-font);
+}
+.mlide-ttb-exit {
+  margin-left: auto;
+}
+.mlide-ttb-label {
+  padding: 2px 8px 2px;
+  font-size: 12.5px;
+  color: var(--mlide-muted);
+}
+.mlide-ttb-note {
+  padding: 0 8px 6px;
+  font-size: 12px;
+  color: var(--mlide-muted);
+}
+.mlide-ttb-warn {
+  color: var(--mlide-error);
 }
 .mlide-heap-items {
   display: flex;

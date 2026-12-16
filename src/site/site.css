@@ -91,6 +91,49 @@ body {
   color: var(--site-text);
   cursor: pointer;
 }
+.site-settings {
+  position: relative;
+}
+.site-settings-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 50;
+  width: 280px;
+  padding: 12px 14px;
+  background: var(--site-head);
+  color: var(--site-text);
+  border: 1px solid var(--site-border);
+  border-radius: 8px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.22);
+  font-size: 14px;
+}
+.site-settings-panel[hidden] {
+  display: none;
+}
+.site-settings-title {
+  font-weight: 700;
+  margin-bottom: 8px;
+}
+.site-settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.site-settings-row select {
+  font: inherit;
+  color: var(--site-text);
+  background: var(--site-bg);
+  border: 1px solid var(--site-border);
+  border-radius: 6px;
+  padding: 3px 6px;
+}
+.site-settings-hint {
+  margin: 8px 0 0;
+  font-size: 12.5px;
+  color: var(--site-muted);
+}
 .site-ide {
   flex: 1;
   min-height: 0;

@@ -6,7 +6,7 @@
  * the program a line at a time. Nothing ever blocks on the page, so no SharedArrayBuffer and no
  * cross-origin isolation headers are needed, and Stop is always `worker.terminate()`.
  */
-import type { TraceData } from '../trace/format';
+import type { TraceData, TraceStep } from '../trace/format';
 
 export type LangId = 'python' | 'javascript' | 'java' | 'cpp' | 'csharp' | 'vb';
 
@@ -33,6 +33,10 @@ export interface RunRequest {
   files: RunFile[];
   /** Record a variable trace for replay after the run. */
   trace: boolean;
+  /** The most steps the trace may record (see clampTraceSteps). */
+  traceMaxSteps: number;
+  /** Lines with a breakpoint: recording starts at the first one reached (none: at the start). */
+  breakpoints: number[];
   /** Echo each line a line-reading call consumes into the output, as if typed. */
   echo: boolean;
 }
@@ -56,14 +60,31 @@ export type FromWorker =
   | { type: 'diagnostics'; items: Diagnostic[] }
   /** Every file in the working folder after the run (sent even when the program failed). */
   | { type: 'files'; files: RunFile[]; skipped?: string[] }
-  | { type: 'trace'; trace: TraceData }
+  /** Recorded steps, in order, as the program runs (heap objects only where changed). */
+  | { type: 'trace-part'; steps: TraceStep[] }
+  /** The trace is complete: whether, and why, it stopped early. */
+  | { type: 'trace-end'; truncated: boolean; limit?: TraceData['limit']; skipped?: number }
   /** Python: a batch of tkinter drawing (a JSON array of operations for TkRenderer.flush). */
   | { type: 'tk'; ops: string }
   /** The run printed too much: the page terminates the worker. */
   | { type: 'limit' }
-  | { type: 'done'; id: number; exitCode: number; error?: string }
+  | { type: 'done'; id: number; exitCode: number; error?: string; reason?: EndReason }
   /** The runtime itself failed (could not load, or crashed beyond repair). */
   | { type: 'fatal'; error: string };
+
+/** Why a program ended, as its worker saw it (the page adds Stop, time and output limits). */
+export type EndReason =
+  | { kind: 'ok' }
+  /** An uncaught exception (or Python error): its type, message and the line it came from. */
+  | { kind: 'exception'; name: string; message?: string; line?: number }
+  /** The program asked to end with this code (exit(), System.exit, process.exit, sys.exit). */
+  | { kind: 'exit'; code: number }
+  /** It did not compile: how many errors, and the first. */
+  | { kind: 'compile'; errors: number; first?: string; line?: number }
+  /** The program crashed below the language (a WebAssembly trap: abort(), a bad pointer). */
+  | { kind: 'crash'; message: string }
+  /** The trace reached its step limit, and so stopped the program. */
+  | { kind: 'trace-limit'; steps: number };
 
 /** Output one run may produce before it is stopped. */
 export const OUTPUT_MAX_CHARS = 400_000;
