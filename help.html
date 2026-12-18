@@ -26,6 +26,10 @@
         <h2 id="running">Running a program</h2>
         <p>Choose a language, write the program and press <b>Run</b> (or <kbd>Ctrl</kbd>+<kbd>Enter</kbd>, or <kbd>F5</kbd>). The first run of each language loads its compiler or interpreter, which takes a few seconds; later runs are quick. Compile errors are listed in the output and underlined in the editor.</p>
 
+        <h2 id="suggestions">Suggestions as you type</h2>
+        <p>The editor suggests names as you type; <kbd>↑</kbd>/<kbd>↓</kbd> choose, <kbd>Enter</kbd> or <kbd>Tab</kbd> accept and <kbd>Esc</kbd> closes the list (<kbd>Ctrl</kbd>+<kbd>Space</kbd> opens it). Where a suggestion is a template, such as <code>for</code>, <kbd>Tab</kbd> puts in just the word and <kbd>Enter</kbd> the whole template.</p>
+        <p>In Python, <a href="https://github.com/davidhalter/jedi">Jedi</a> works out what each name can be, so <code>[].</code> offers <code>append</code> and <code>math.</code> offers <code>sqrt</code>, with a function's parameters and the start of its documentation beside the list. Jedi takes a few seconds to load the first time you click into a Python program; until then the editor suggests keywords and names already in the program. Python files in the Data files panel are followed too, so <code>import helper</code> knows what <code>helper.py</code> holds. JavaScript suggests keywords, snippets and names in the program; Java, C++, C# and Visual Basic suggest their keywords, common names, a few templates (<code>sout</code>, <code>cout</code>, <code>cw</code>, <code>main</code>…) and the words already in the program. Turn suggestions off in <b>⚙ Settings</b>.</p>
+
         <h2 id="input">Test input</h2>
         <p>A program never stops to ask for input. Everything it reads comes from the <b>Test Input</b> box, a line at a time, exactly as if the box were typed in before the program started. When the box runs out the program sees the end of input (Python raises <code>EOFError</code>; Java's <code>Scanner</code> throws <code>NoSuchElementException</code>; C++'s <code>cin</code> fails; C#'s <code>Console.ReadLine()</code> returns <code>null</code>).</p>
         <p><b>Echo input</b>, above the output, shows each line in the output as the program reads it, so the output reads like a session typed at a console. Turn it off to see only what the program printed.</p>
@@ -117,6 +121,7 @@
             <tr><td><code>theme</code></td><td><code>'light'</code>, <code>'dark'</code> or <code>'auto'</code> (follow the system).</td></tr>
             <tr><td><code>persist</code></td><td><code>false</code> to save nothing in the browser.</td></tr>
             <tr><td><code>traceMaxSteps</code></td><td>The most steps a trace records, 1,000 to 50,000. Default 5,000. (A trace also stops at 64 MB.)</td></tr>
+            <tr><td><code>autocomplete</code></td><td><code>false</code> for no suggestions as you type at all, not even keywords (for a competition, say). Default <code>true</code>.</td></tr>
             <tr><td><code>features</code></td><td><code>{ files: false, trace: false }</code> hides the Data files panel or the Trace switch.</td></tr>
             <tr><td><code>echo</code></td><td>Whether the output shows each input line as the program reads it (the <b>Echo input</b> switch). Set, it overrides the user's saved choice. Display only: <code>stdout</code> never holds echoed input.</td></tr>
             <tr><td><code>onChange</code></td><td>Called with <code>{ language, code }</code> as the code changes.</td></tr>
@@ -139,6 +144,7 @@
             <tr><td><code>setTraceMaxSteps(n)</code></td><td>Change <code>traceMaxSteps</code> from the next run on.</td></tr>
             <tr><td><code>getBreakpoints()</code>, <code>setBreakpoints(lines)</code></td><td>Read or replace the breakpoints (line numbers) in the current language.</td></tr>
             <tr><td><code>exitTrace()</code></td><td>Leave Post-Run Trace Mode, back to editing.</td></tr>
+            <tr><td><code>setAutocomplete(on)</code></td><td>Switch suggestions as you type on or off, at once.</td></tr>
             <tr><td><code>destroy()</code></td><td>Remove the editor and end its workers.</td></tr>
           </tbody>
         </table>

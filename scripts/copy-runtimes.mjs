@@ -2,6 +2,7 @@
 // server, the site build and the embed bundle all serve them from the same place, never a CDN.
 import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
 
 const root = join(import.meta.dirname, '..');
 const PYODIDE_FILES = ['pyodide.mjs', 'pyodide.asm.js', 'pyodide.asm.wasm', 'python_stdlib.zip', 'pyodide-lock.json'];
@@ -18,6 +19,25 @@ for (const f of PYODIDE_FILES) {
   copied++;
 }
 console.log(`runtimes: pyodide ${version} (${copied} file(s) copied)`);
+
+// Jedi and parso, for autocomplete in its own worker (src/workers/complete.worker.ts). Pyodide's own
+// wheels, not in the npm package: committed in vendor/pyodide/ and checked against the lock file, so
+// a wheel from another Pyodide version can never be served beside this one.
+{
+  const lock = JSON.parse(readFileSync(join(src, 'pyodide-lock.json'), 'utf8'));
+  for (const name of ['jedi', 'parso']) {
+    const p = lock.packages[name];
+    if (!p) throw new Error(`pyodide-lock.json has no ${name}`);
+    const from = join(root, 'vendor', 'pyodide', p.file_name);
+    if (!existsSync(from)) throw new Error(`vendor/pyodide/${p.file_name} is missing (Pyodide ${version} needs it)`);
+    const bytes = readFileSync(from);
+    if (createHash('sha256').update(bytes).digest('hex') !== p.sha256) throw new Error(`vendor/pyodide/${p.file_name} does not match pyodide-lock.json`);
+    const to = join(dest, p.file_name);
+    if (existsSync(to) && statSync(to).size === bytes.length) continue;
+    writeFileSync(to, bytes);
+    console.log(`runtimes: ${p.file_name} copied`);
+  }
+}
 
 // tree-sitter and its Java and C++ grammars, for the trace instrumenters (src/workers/java/javaTrace.ts,
 // src/workers/cpp/cppTrace.ts).
