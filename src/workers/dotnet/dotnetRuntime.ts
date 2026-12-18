@@ -38,6 +38,10 @@ export interface RunnerExports {
   /** Asks the next Compile for a traced program (0 = no trace). */
   /** The step limit (0: no trace) and the breakpoint lines as a JSON array. */
   SetTrace(maxSteps: number, breakpointsJson: string): void
+  /** The editor's suggestions at a position (JSON, or "null"); absent from a bundle built before them. */
+  Complete?(language: string, code: string, position: number): string
+  /** One suggestion's declaration (JSON, or "null"). */
+  Describe?(language: string, code: string, position: number, name: string): string
 }
 
 /**

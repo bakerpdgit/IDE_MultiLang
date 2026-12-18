@@ -348,7 +348,7 @@ global using global::System.Threading.Tasks;
 
     internal const string ImplicitUsingsPath = "<implicit usings>";
 
-    private static Compilation CreateCSharpCompilation(string assemblyName, List<(string Path, string Text)> sources)
+    internal static Compilation CreateCSharpCompilation(string assemblyName, List<(string Path, string Text)> sources)
     {
         var parseOptions = new CSharpParseOptions(Microsoft.CodeAnalysis.CSharp.LanguageVersion.Latest);
         var trees = sources
@@ -374,7 +374,7 @@ global using global::System.Threading.Tasks;
         return CSharpCompilation.Create(assemblyName, trees, References, options);
     }
 
-    private static Compilation CreateVisualBasicCompilation(string assemblyName, List<(string Path, string Text)> sources)
+    internal static Compilation CreateVisualBasicCompilation(string assemblyName, List<(string Path, string Text)> sources)
     {
         var parseOptions = new VisualBasicParseOptions(Microsoft.CodeAnalysis.VisualBasic.LanguageVersion.Latest);
         var trees = sources

@@ -203,10 +203,29 @@ bundle. The secrets are `CLOUDFLARE_API_TOKEN` (Cloudflare Pages: Edit) and `CLO
   `/work`, so `import helper` completes. Jedi and parso are Pyodide's wheels, committed in
   `vendor/pyodide/` and copied beside Pyodide by `copy-runtimes.mjs` only if their sha256 matches
   `pyodide-lock.json`: update them with Pyodide.
-- Java, C++, C# and VB get keywords, common names, templates and the program's words (`basic.ts`);
-  VB ignores the legacy mode's lower-case keyword list. JavaScript keeps lang-javascript's own.
-- Next steps planned: Roslyn `SemanticModel.LookupSymbols` for C#/VB through the idle run worker,
-  and tree-sitter plus member lists for Java and C++.
+- **C# and VB are Roslyn** (`runtime/DotNetCoder.Runner/Completion.cs`, page side `complete/dotnet.ts`):
+  `LookupSymbols` after a dot (instance members and reduced extension methods on a value, statics on
+  a type name), names in scope by prefix otherwise. It runs in the **run worker**, between runs
+  (`RunnerHost.complete`: null while a run is active or the worker is loading, and a run cancels
+  waiting asks), so no second 75 MB runtime. One compilation per language is kept and only its tree
+  is replaced, which took a warm request from ~70 ms to ~15 ms on desktop (~105 ms C#, ~230 ms VB in
+  the browser). Signatures come from a separate `Describe`, only for the item on show: writing one
+  per item was most of the time. `nums.Ad` followed by another line parses as a declaration, so
+  `MembersOf` re-binds such a left side as an expression. `CompletionTests.cs` covers it.
+- **Java and C++ use declared types** (`complete/declared.ts`): the editor's own Lezer tree (not
+  tree-sitter: it is already on the page) gives each variable's declared type, own classes and
+  structs, and free functions; the receiver before the dot is read as text (`chainBefore`) and
+  followed through calls, indexes, `var`/`auto`, for-each and generics. Members come from
+  `javaMembers.json` (regenerate with `java scripts/JavaMembers.java > src/ide/complete/javaMembers.json`:
+  reflection over a desktop JDK, inherited members and generic types included; Scanner limited to the
+  injected one's methods; a lazy chunk) and `cppMembers.ts` (by hand). An unknown type falls back to
+  `basic.ts`.
+- **JavaScript** (`complete/javascript.ts`): lang-javascript's own plus the worker's globals; after a
+  dot, members by kind of value (a global, `require('fs')`, a literal, a call whose result is known,
+  or a variable declared as one), read from this browser's own prototypes; else the property names
+  the program already uses.
+- Everywhere else (and as the fallback) `basic.ts`: keywords, common names, templates and the
+  program's words. VB ignores the legacy mode's lower-case keyword list.
 
 ### Tests
 - After a traced run the output pane shows the output as at the trace step on screen (step 0), so e2e

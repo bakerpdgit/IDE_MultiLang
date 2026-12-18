@@ -139,6 +139,7 @@ internal static partial class Harness
             [("/Program.fs", "[<EntryPoint>]\nlet main _ = 0\n")], expectId: "DNC0001");
 
         TraceCases();
+        CompletionCases();
 
         Report.WriteLine();
         Report.WriteLine(_failures == 0

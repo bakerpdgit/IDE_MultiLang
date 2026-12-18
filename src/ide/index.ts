@@ -404,7 +404,7 @@ class Ide {
 
   /** The current language's suggestions (or none), and Jedi running only while Python wants it. */
   private applyCompletion() {
-    this.editor.setCompletion(completionFor(this.lang.id, this.autocomplete, this.jedi));
+    this.editor.setCompletion(completionFor(this.lang.id, this.autocomplete, { jedi: this.jedi, compiler: (ask) => this.host.complete(familyOf(ask.lang), ask) }));
     if (!this.autocomplete || this.lang.id !== 'python') this.jedi.stop();
     else if (this.root.contains(document.activeElement) && document.activeElement?.closest('.mlide-editor')) this.jedi.startSoon();
   }

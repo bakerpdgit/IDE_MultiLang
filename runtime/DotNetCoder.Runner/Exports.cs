@@ -42,4 +42,12 @@ public static partial class Exports
     /// <summary>Runs the last successful compilation; returns the result as JSON.</summary>
     [JSExport]
     internal static string Run(string argsJson) => Runner.Run(argsJson);
+
+    /// <summary>The editor's suggestions at a position in the program, as JSON (see Completion.cs).</summary>
+    [JSExport]
+    internal static string Complete(string language, string code, int position) => Completion.Complete(language, code, position);
+
+    /// <summary>One suggestion's declaration (each overload on a line), as JSON.</summary>
+    [JSExport]
+    internal static string Describe(string language, string code, int position, string name) => Completion.Describe(language, code, position, name);
 }

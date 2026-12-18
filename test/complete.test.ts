@@ -3,6 +3,7 @@ import { ensureSyntaxTree } from '@codemirror/language';
 import { EditorState } from '@codemirror/state';
 import { describe, expect, it } from 'vitest';
 import { sourceFor } from '../src/ide/complete';
+import type { AskCompiler } from '../src/ide/complete/dotnet';
 import { JediClient } from '../src/ide/complete/jedi';
 import { LANGUAGES } from '../src/ide/languages';
 import type { LangId } from '../src/ide/runner/protocol';
@@ -16,13 +17,13 @@ const idleJedi = new JediClient('/', () => {
 });
 
 /** The suggestions at `|` in `text`, typed (not asked for with Ctrl+Space). */
-async function suggest(id: LangId, text: string, explicit = false): Promise<CompletionResult | null> {
+async function suggest(id: LangId, text: string, explicit = false, compiler: AskCompiler = async () => null): Promise<CompletionResult | null> {
   const pos = text.indexOf('|');
   const doc = text.slice(0, pos) + text.slice(pos + 1);
   const lang = LANGUAGES.find((l) => l.id === id)!;
   const state = EditorState.create({ doc, extensions: [lang.editor()] });
   ensureSyntaxTree(state, state.doc.length, 5000);
-  const source: CompletionSource = sourceFor(id, idleJedi);
+  const source: CompletionSource = sourceFor(id, { jedi: idleJedi, compiler });
   return (await source(new CompletionContext(state, pos, explicit))) as CompletionResult | null;
 }
 
@@ -90,5 +91,29 @@ describe('Autocomplete: keywords, templates and the program’s words', () => {
   it('JavaScript keeps lang-javascript’s own', async () => {
     const r = await suggest('javascript', 'const total = 3;\nto|');
     expect(labels(r)).toContain('total');
+  });
+
+  it('C# and VB take Roslyn’s answer when there is one, and the basic list when there is not', async () => {
+    const asked: unknown[] = [];
+    const roslyn: AskCompiler = async (ask) => {
+      asked.push(ask);
+      if (ask.name) return JSON.stringify({ d: 'string string.ToUpper()' });
+      return ask.code[ask.pos - 1] === '.' || /\.\w+$/.test(ask.code.slice(0, ask.pos))
+        ? JSON.stringify({ member: true, items: [{ n: 'ToUpper', k: 'method', o: 2 }, { n: 'Length', k: 'property', o: 1 }] })
+        : JSON.stringify({ member: false, items: [{ n: 'total', k: 'variable', o: 1 }] });
+    };
+    const m = await suggest('csharp', 'var s = "a";\ns.|', false, roslyn);
+    expect(labels(m)).toEqual(['ToUpper', 'Length']);
+    expect(m!.options[0]!.detail).toBe('+1 overload');
+    expect(asked[0]).toMatchObject({ lang: 'csharp', pos: 15 });
+    // The signature is asked for only when an item is shown (no DOM here to build it into).
+    await Promise.resolve((m!.options[0]!.info as () => Promise<Node | null>)()).catch(() => null);
+    expect(asked[1]).toMatchObject({ lang: 'csharp', pos: 15, name: 'ToUpper' });
+    // Elsewhere: Roslyn's names, with the templates and keywords.
+    const w = await suggest('csharp', 'int total = 0;\nfo|', false, roslyn);
+    expect(labels(w)).toEqual(expect.arrayContaining(['total', 'for', 'foreach']));
+    // No answer (a run in progress, or not loaded): the basic list, as before.
+    const none = await suggest('vb', 'Module M\n    Sub Main()\n        Di|\n    End Sub\nEnd Module');
+    expect(labels(none)).toContain('Dim');
   });
 });

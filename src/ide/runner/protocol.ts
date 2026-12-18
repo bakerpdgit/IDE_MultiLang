@@ -45,7 +45,19 @@ export type ToWorker =
   | { type: 'init'; base: string }
   | ({ type: 'run'; id: number } & RunRequest)
   /** Python: clicks and keys in a tkinter window (a JSON array from TkRenderer.poll). */
-  | { type: 'tk-events'; events: string };
+  | { type: 'tk-events'; events: string }
+  /** C# and VB, between runs: the editor's suggestions at `pos`, or (with `name`) one suggestion's declaration. */
+  | ({ type: 'complete'; id: number } & CompleteAsk);
+
+/** What the editor asks a language's own compiler about (src/ide/complete/dotnet.ts). */
+export interface CompleteAsk {
+  lang: LangId;
+  code: string;
+  /** A UTF-16 offset into `code`: the cursor. */
+  pos: number;
+  /** Describe this suggestion rather than list them. */
+  name?: string;
+}
 
 export type FromWorker =
   /** The runtime is loaded and the next run will start at once. */
@@ -70,7 +82,9 @@ export type FromWorker =
   | { type: 'limit' }
   | { type: 'done'; id: number; exitCode: number; error?: string; reason?: EndReason }
   /** The runtime itself failed (could not load, or crashed beyond repair). */
-  | { type: 'fatal'; error: string };
+  | { type: 'fatal'; error: string }
+  /** The answer to `complete`: the compiler's JSON, or null (overtaken, or nothing to say). */
+  | { type: 'completion'; id: number; result: string | null };
 
 /** Why a program ended, as its worker saw it (the page adds Stop, time and output limits). */
 export type EndReason =
