@@ -39,6 +39,19 @@ export function onTraceSteps(fn: (n: number) => void): void {
   stepListeners.push(fn);
 }
 
+const AUTOCOMPLETE_KEY = 'multicoder-autocomplete';
+
+/** Whether suggestions are on, as saved (on when nothing is). */
+export function autocompleteOn(): boolean {
+  return localStorage.getItem(AUTOCOMPLETE_KEY) !== 'off';
+}
+
+const autocompleteListeners: ((on: boolean) => void)[] = [];
+/** Be told when the autocomplete setting changes. */
+export function onAutocomplete(fn: (on: boolean) => void): void {
+  autocompleteListeners.push(fn);
+}
+
 function settingsMenu(): HTMLElement {
   const select = h('select', { id: 'site-trace-steps' }, ...TRACE_STEP_CHOICES.map((n) => h('option', { value: String(n) }, `${n.toLocaleString()} steps`)));
   select.value = String(traceSteps());
@@ -46,10 +59,18 @@ function settingsMenu(): HTMLElement {
     localStorage.setItem(STEPS_KEY, select.value);
     for (const l of stepListeners) l(Number(select.value));
   });
+  const complete = h('input', { type: 'checkbox', id: 'site-autocomplete' });
+  complete.checked = autocompleteOn();
+  complete.addEventListener('change', () => {
+    localStorage.setItem(AUTOCOMPLETE_KEY, complete.checked ? 'on' : 'off');
+    for (const l of autocompleteListeners) l(complete.checked);
+  });
   const panel = h('div', { class: 'site-settings-panel', role: 'dialog', 'aria-label': 'Settings', hidden: true },
     h('div', { class: 'site-settings-title' }, 'Settings'),
     h('label', { class: 'site-settings-row', for: 'site-trace-steps' }, h('span', {}, 'Trace records up to'), select),
     h('p', { class: 'site-settings-hint' }, 'More steps reach further into a long program, but take longer and use more memory. A trace also stops at 64 MB.'),
+    h('label', { class: 'site-settings-row', for: 'site-autocomplete' }, h('span', {}, 'Suggestions as you type'), complete),
+    h('p', { class: 'site-settings-hint' }, 'Python asks Jedi what a name can be; the other languages suggest keywords, templates and names already in the program.'),
   );
   const btn = h('button', { class: 'site-theme site-settings-btn', title: 'Settings', 'aria-label': 'Settings', 'aria-haspopup': 'dialog', 'aria-expanded': 'false' }, '⚙');
   const show = (on: boolean) => {

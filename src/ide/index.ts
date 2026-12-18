@@ -19,6 +19,8 @@ import { TRACE_DEFAULT_STEPS, clampTraceSteps } from './trace/format';
 import { TraceToolbar, type ToolbarPosition } from './trace/toolbar';
 import { TraceView } from './trace/view';
 import { TkPane } from './tk/pane';
+import { completionFor } from './complete';
+import { JediClient } from './complete/jedi';
 
 export type { LangId } from './runner/protocol';
 
@@ -49,6 +51,11 @@ export interface IdeOptions {
    * whatever this says.
    */
   traceMaxSteps?: number;
+  /**
+   * Suggestions as you type (default true): Jedi for Python, keywords, templates and the program's
+   * own names elsewhere. False means none at all, not even keywords (a competition may want that).
+   */
+  autocomplete?: boolean;
   /** Turn features off for a simpler embed. */
   features?: { files?: boolean; trace?: boolean };
   /**
@@ -104,6 +111,8 @@ export interface IdeHandle {
   setBreakpoints(lines: number[]): void;
   /** End Post-Run Trace Mode, back to editing. */
   exitTrace(): void;
+  /** Switch suggestions on or off, at once. */
+  setAutocomplete(on: boolean): void;
   destroy(): void;
 }
 
@@ -169,6 +178,9 @@ class Ide {
   private restored: Promise<void> = Promise.resolve();
   /** The last status a worker reported (loading, or why it failed), so ready can clear just that. */
   private workerStatus = '';
+  private autocomplete: boolean;
+  /** Python's suggestions: Jedi in a worker of its own, never a run's. */
+  private jedi: JediClient;
 
   constructor(
     target: HTMLElement,
@@ -183,6 +195,8 @@ class Ide {
     this.traceMax = clampTraceSteps(opts.traceMaxSteps ?? TRACE_DEFAULT_STEPS);
     const base = opts.runtimeBaseUrl ? new URL(opts.runtimeBaseUrl, location.href).href : defaultRuntimeBase();
     this.host = new RunnerHost(base.endsWith('/') ? base : base + '/', WORKERS);
+    this.autocomplete = opts.autocomplete !== false;
+    this.jedi = new JediClient(base.endsWith('/') ? base : base + '/');
     this.host.onStatus = (family, text) => {
       if (text) this.loading.set(family, text);
       else this.loading.delete(family);
@@ -210,6 +224,10 @@ class Ide {
     this.editor = new CodeEditor(editorBox, { onRun: () => void this.run(), onStop: () => this.stop() });
     this.editor.onChange = () => this.codeChanged();
     this.editor.onBreakpoints = (lines) => this.breakpointsChanged(lines);
+    // Jedi loads only once someone is about to type Python.
+    editorBox.addEventListener('focusin', () => {
+      if (this.autocomplete && this.lang.id === 'python') this.jedi.startSoon();
+    });
     // Typing in trace mode does nothing (the editor is read-only): say how to get back to editing.
     editorBox.addEventListener('keydown', (e) => {
       if (!this.traceMode || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -217,7 +235,10 @@ class Ide {
     }, true);
     this.filesPanel = new FilesPanel(this.files, target);
     this.filesPanel.el.hidden = true;
-    this.files.onChange = () => this.filesPanel.render();
+    this.files.onChange = () => {
+      this.filesPanel.render();
+      this.sendModulesToJedi();
+    };
     this.files.onKeptChange = (kept) => void this.store.then((s) => s.set(this.k.files, kept));
 
     // ── input and output ──
@@ -312,6 +333,10 @@ class Ide {
       getBreakpoints: () => this.editor.breakpoints,
       setBreakpoints: (lines) => this.editor.setBreakpoints(lines),
       exitTrace: () => this.exitTrace(),
+      setAutocomplete: (on) => {
+        this.autocomplete = on;
+        this.applyCompletion();
+      },
       destroy: () => this.destroy(),
     };
     this.restored = this.restore();
@@ -350,6 +375,7 @@ class Ide {
     const s = await this.store;
     const [saved, bps] = await Promise.all([s.get<string>(this.k.code(lang.id)), s.get<number[]>(this.k.breakpoints(lang.id))]);
     this.editor.setLanguage(lang);
+    this.applyCompletion();
     this.restoringBreakpoints = true;
     this.editor.code = saved ?? this.opts.starterCode?.[lang.id] ?? lang.starter;
     if (saved !== undefined && Array.isArray(bps)) this.editor.setBreakpoints(bps);
@@ -374,6 +400,23 @@ class Ide {
     void this.store.then((s) => s.set(this.k.lang, lang.id));
     await this.loadCode(lang);
     this.opts.onChange?.({ language: lang.id, code: this.editor.code });
+  }
+
+  /** The current language's suggestions (or none), and Jedi running only while Python wants it. */
+  private applyCompletion() {
+    this.editor.setCompletion(completionFor(this.lang.id, this.autocomplete, this.jedi));
+    if (!this.autocomplete || this.lang.id !== 'python') this.jedi.stop();
+    else if (this.root.contains(document.activeElement) && document.activeElement?.closest('.mlide-editor')) this.jedi.startSoon();
+  }
+
+  /** The data files that are Python modules, so Jedi can follow `import helper`. */
+  private sendModulesToJedi() {
+    const modules: Record<string, string> = {};
+    for (const f of this.files.files) {
+      if (f.badge === 'deleted' || !f.name.endsWith('.py') || !isText(f.data)) continue;
+      modules[f.name] = new TextDecoder().decode(f.data);
+    }
+    this.jedi.setFiles(modules);
   }
 
   private codeChanged() {
@@ -725,6 +768,7 @@ class Ide {
     this.media.removeEventListener('change', this.applyTheme);
     this.toolbar.destroy();
     this.host.dispose();
+    this.jedi.stop();
     this.trace.destroy();
     this.tkPane.destroy();
     this.editor.destroy();

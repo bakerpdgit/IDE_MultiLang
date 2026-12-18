@@ -191,6 +191,23 @@ bundle. The secrets are `CLOUDFLARE_API_TOKEN` (Cloudflare Pages: Edit) and `CLO
   ellipsis. The errors pane must not have the `.mlide-output` class (e2e locates the output by it).
 - The editor is read-only in trace mode; Exit / Esc / ✕ / a new run / `setCode` leave it.
 
+### Autocomplete (`src/ide/complete/`)
+- One completion extension per language (`completionFor`, in the editor's `complete` Compartment),
+  set as `autocompletion({ override })`: an override replaces the language packages' own sources, so
+  every source asks for them itself (`languageResults`). Off (`IdeOptions.autocomplete`,
+  `setAutocomplete`) is `override: []`: no suggestions at all, for competitions.
+- **Python is Jedi in a Pyodide of its own** (`workers/complete.worker.ts`, `workers/python/complete.py`,
+  page side `complete/jedi.ts`), ported from miniboard. **Never a run's worker**: a run can hold that
+  one indefinitely. It starts 1.5 s after a Python editor is focused, ends when the language changes,
+  and until it is ready lang-python's own suggestions show. Python data files go to it as modules in
+  `/work`, so `import helper` completes. Jedi and parso are Pyodide's wheels, committed in
+  `vendor/pyodide/` and copied beside Pyodide by `copy-runtimes.mjs` only if their sha256 matches
+  `pyodide-lock.json`: update them with Pyodide.
+- Java, C++, C# and VB get keywords, common names, templates and the program's words (`basic.ts`);
+  VB ignores the legacy mode's lower-case keyword list. JavaScript keeps lang-javascript's own.
+- Next steps planned: Roslyn `SemanticModel.LookupSymbols` for C#/VB through the idle run worker,
+  and tree-sitter plus member lists for Java and C++.
+
 ### Tests
 - After a traced run the output pane shows the output as at the trace step on screen (step 0), so e2e
   waits on the status bar (`runAndWait`), not on the output text.

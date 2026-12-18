@@ -1,6 +1,6 @@
 /**
  * The code editor: CodeMirror 6 with its standard setup (line numbers, history, bracket closing,
- * autocomplete, search, folding), the chosen language, error markers from the last run, the
+ * search, folding), the chosen language and its suggestions (complete/index.ts), error markers from the last run, the
  * highlighted line while a trace is being replayed, and breakpoints: a gutter left of the line
  * numbers, toggled by clicking it or a line number, or with F9. Breakpoints move with edits.
  */
@@ -40,6 +40,10 @@ const theme = EditorView.theme({
   '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, ::selection': { backgroundColor: 'var(--mlide-selection) !important' },
   '.cm-tooltip': { backgroundColor: 'var(--mlide-panel)', color: 'var(--mlide-text)', border: '1px solid var(--mlide-border)' },
   '.cm-tooltip-autocomplete > ul > li[aria-selected]': { backgroundColor: 'var(--mlide-accent)', color: 'var(--mlide-on-accent)' },
+  '.cm-tooltip.cm-completionInfo': { maxWidth: '420px', padding: '6px 8px' },
+  '.cm-jedi-sig': { fontFamily: 'var(--mlide-mono)', fontSize: '0.92em', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' },
+  '.cm-jedi-doc': { marginTop: '4px', color: 'var(--mlide-muted)', whiteSpace: 'pre-wrap' },
+  '.cm-jedi-sig + .cm-jedi-doc': { borderTop: '1px solid var(--mlide-border)', paddingTop: '4px' },
   '.cm-panels': { backgroundColor: 'var(--mlide-panel)', color: 'var(--mlide-text)' },
   '.cm-traceline': { backgroundColor: 'var(--mlide-trace-line)', boxShadow: 'inset 3px 0 0 var(--mlide-accent)' },
   '.cm-traceline-done': { backgroundColor: 'var(--mlide-trace-done)' },
@@ -179,6 +183,7 @@ export class CodeEditor {
   private lang = new Compartment();
   private indent = new Compartment();
   private readOnly = new Compartment();
+  private complete = new Compartment();
   onChange: () => void = () => {};
   /** Breakpoints were added, removed or moved by an edit. */
   onBreakpoints: (lines: number[]) => void = () => {};
@@ -204,6 +209,7 @@ export class CodeEditor {
           this.lang.of([]),
           this.indent.of(indentUnit.of('    ')),
           this.readOnly.of([]),
+          this.complete.of([]),
           syntaxHighlighting(highlight),
           lintGutter(),
           traceLineField,
@@ -245,6 +251,11 @@ export class CodeEditor {
 
   setLanguage(lang: Language): void {
     this.view.dispatch({ effects: [this.lang.reconfigure(lang.editor()), this.indent.reconfigure(indentUnit.of(lang.indent))] });
+  }
+
+  /** The completion extension (complete/index.ts `completionFor`): the language's suggestions, or none. */
+  setCompletion(ext: Extension): void {
+    this.view.dispatch({ effects: this.complete.reconfigure(ext) });
   }
 
   setReadOnly(on: boolean): void {

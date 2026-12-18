@@ -59,6 +59,21 @@ test('the embed bundle runs Python and Java from another site', async ({ page })
   expect(turtle.output).toContain('drawn');
   await expect(page.locator('.tkx-titletext')).toHaveText(/Python Turtle Graphics/);
   await expect(page.locator('.tkx-window')).toHaveCSS('position', 'relative'); // tk.css came with the bundle
+  // Python's suggestions: the completion worker and Jedi's wheels, from the bundle's own site.
+  await page.evaluate(() => (window as unknown as { ide: { setCode(c: string): void } }).ide.setCode('import math\n'));
+  await expect(async () => {
+    await page.keyboard.press('Escape');
+    await page.locator('.cm-content').click();
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type('math.sq');
+    try {
+      await expect(page.locator('.cm-tooltip-autocomplete').getByRole('option', { name: 'sqrt' })).toBeVisible({ timeout: 3000 });
+    } catch (e) {
+      for (let i = 0; i < 'math.sq'.length; i++) await page.keyboard.press('Backspace');
+      throw e;
+    }
+  }).toPass({ timeout: 90_000 });
+  await page.keyboard.press('Escape');
   const java = await page.evaluate(async () => {
     const ide = (window as unknown as { ide: { setLanguage(l: string): Promise<void>; setCode(c: string): void; run(): Promise<{ exitCode: number; output: string }> } }).ide;
     await ide.setLanguage('java');
