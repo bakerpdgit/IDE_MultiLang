@@ -11,7 +11,7 @@
  * this browser's own prototypes, which are the worker's too.
  */
 import type { Completion, CompletionContext, CompletionResult, CompletionSource } from '@codemirror/autocomplete';
-import { dedupe, inQuietPlace, languageResults } from './common';
+import { chainBefore, dedupe, inQuietPlace, languageResults } from './common';
 
 type Kind = 'string' | 'array' | 'number' | 'map' | 'set' | 'date' | 'object' | `global:${string}` | `module:${string}`;
 
@@ -94,52 +94,8 @@ const RETURNS: Record<string, Kind> = {
   round: 'number', floor: 'number', ceil: 'number', abs: 'number', sqrt: 'number', random: 'number', max: 'number', min: 'number', pow: 'number', push: 'number', getTime: 'number', now: 'number',
 };
 
-/**
- * The text of what stands before the dot at `dot`: a chain of names, calls and indexes
- * (`words[0].split(" ")`), with brackets and strings kept whole. Empty if there is none.
- */
-export function receiverBefore(text: string, dot: number): string {
-  let i = dot;
-  const close: Record<string, string> = { ')': '(', ']': '[', '}': '{' };
-  for (;;) {
-    while (i > 0 && /\s/.test(text[i - 1]!)) i--;
-    const c = text[i - 1];
-    if (c === undefined) break;
-    if (c in close) {
-      let depth = 0;
-      let j = i - 1;
-      for (; j >= 0; j--) {
-        const ch = text[j]!;
-        if (ch === '"' || ch === "'" || ch === '`') {
-          const q = ch;
-          for (j--; j >= 0 && !(text[j] === q && text[j - 1] !== '\\'); j--);
-          continue;
-        }
-        if (ch in close) depth++;
-        else if (ch === close[c]) depth--;
-        if (depth === 0) break;
-      }
-      if (j < 0) break;
-      i = j;
-    } else if (c === '"' || c === "'" || c === '`') {
-      let j = i - 2;
-      while (j >= 0 && !(text[j] === c && text[j - 1] !== '\\')) j--;
-      if (j < 0) break;
-      i = j;
-      break;
-    } else if (/[\w$]/.test(c)) {
-      while (i > 0 && /[\w$]/.test(text[i - 1]!)) i--;
-    } else break;
-    // Another link of the chain (`a.b`, `a?.b`), or a call or index on what came before.
-    let k = i;
-    while (k > 0 && /\s/.test(text[k - 1]!)) k--;
-    if (text[k - 1] === '.' && text[k - 2] !== '.') i = text[k - 2] === '?' ? k - 2 : k - 1;
-    else if (/[\w$)\]]/.test(text[i - 1] ?? '') && /[([]/.test(text[i] ?? '')) continue;
-    else break;
-    if (text[i - 1] === '?') i--;
-  }
-  return text.slice(i, dot).trim();
-}
+/** What stands before the dot at `dot` (see chainBefore). */
+export const receiverBefore = (text: string, dot: number): string => chainBefore(text, dot, ['?.', '.']);
 
 /** What kind of value `expr` is, as far as can be told; `doc` is the program, for variables. */
 export function kindOf(expr: string, doc: string, depth = 0): Kind | null {
