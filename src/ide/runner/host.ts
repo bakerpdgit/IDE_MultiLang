@@ -5,7 +5,7 @@
  * loop, deep recursion, a flood of output — the page is untouched, and a fresh worker is started
  * straight away for the next run.
  */
-import type { EndReason, FromWorker, RunRequest, ToWorker } from './protocol';
+import type { CompleteAsk, EndReason, FromWorker, RunRequest, ToWorker } from './protocol';
 import type { Family } from '../languages';
 
 export interface RunEvents {
@@ -44,6 +44,8 @@ export class RunnerHost {
   private slots = new Map<Family, Slot>();
   private active: Active | null = null;
   private nextId = 1;
+  /** Suggestions asked of a family's worker and not yet answered. */
+  private asks = new Map<number, { slot: Slot; resolve: (r: string | null) => void; timer: ReturnType<typeof setTimeout> }>();
   /** Called with loading progress for a family's runtime (shown before any run). */
   onStatus: (family: Family, text: string) => void = () => {};
 
@@ -85,6 +87,10 @@ export class RunnerHost {
   }
 
   private receive(family: Family, slot: Slot, m: FromWorker) {
+    if (m.type === 'completion') {
+      this.answer(m.id, m.result);
+      return;
+    }
     if (m.type === 'ready') {
       slot.ready = true;
       this.onStatus(family, '');
@@ -122,6 +128,8 @@ export class RunnerHost {
     if (this.active) this.stop();
     const family = familyOf(req.lang);
     const slot = this.slot(family);
+    // A run goes first: suggestions still being worked out are answered with nothing.
+    for (const [id, a] of this.asks) if (a.slot === slot) this.answer(id, null);
     const id = this.nextId++;
     return new Promise<RunOutcome>((resolve) => {
       this.active = { id, slot, family, resolve, events };
@@ -131,6 +139,30 @@ export class RunnerHost {
       const files = req.files.map((f) => ({ name: f.name, data: f.data.slice() }));
       this.send(slot, { type: 'run', id, ...req, files }, files.map((f) => f.data.buffer as ArrayBuffer));
     });
+  }
+
+  /**
+   * Ask a family's compiler for suggestions (C# and VB): answered only by a worker that is loaded and
+   * not running a program, so a run never waits behind a suggestion and a suggestion never behind a
+   * run. Null when it cannot be asked, takes longer than `timeoutMs`, or has nothing to say.
+   */
+  complete(family: Family, ask: CompleteAsk, timeoutMs = 4000): Promise<string | null> {
+    const slot = this.slots.get(family);
+    if (!slot || !slot.ready || slot.fatal || this.active?.slot === slot) return Promise.resolve(null);
+    const id = this.nextId++;
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => this.answer(id, null), timeoutMs);
+      this.asks.set(id, { slot, resolve, timer });
+      this.send(slot, { type: 'complete', id, ...ask });
+    });
+  }
+
+  private answer(id: number, result: string | null) {
+    const a = this.asks.get(id);
+    if (!a) return;
+    this.asks.delete(id);
+    clearTimeout(a.timer);
+    a.resolve(result);
   }
 
   /** Tell the running program something (a tkinter window's clicks and keys). Ignored between runs. */
@@ -158,6 +190,7 @@ export class RunnerHost {
 
   private drop(family: Family, slot: Slot) {
     slot.worker.terminate();
+    for (const [id, a] of this.asks) if (a.slot === slot) this.answer(id, null);
     if (this.slots.get(family) === slot) this.slots.delete(family);
   }
 

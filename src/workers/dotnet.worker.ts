@@ -9,7 +9,7 @@
  * Files are mounted at `/` (the runtime's working directory) so "data.txt" and "/data.txt" are the
  * same file; see dotnet/memfsBridge.ts.
  */
-import type { Diagnostic, EndReason, RunFile, RunRequest } from '../ide/runner/protocol';
+import type { CompleteAsk, Diagnostic, EndReason, RunFile, RunRequest } from '../ide/runner/protocol';
 import { RESULT_MAX_FILE_BYTES, RESULT_MAX_FILES } from '../ide/runner/protocol';
 import type { TraceStep } from '../ide/trace/format';
 import { InputQueue, Output, OutputLimitError, onMessages, post } from './common';
@@ -73,7 +73,44 @@ onMessages(async (m) => {
     return;
   }
   if (m.type === 'run') await run(m.id, m);
+  if (m.type === 'complete') {
+    // Newest first: an older question still waiting is answered with nothing.
+    if (asked) post({ type: 'completion', id: asked.id, result: null });
+    asked = m;
+    if (!answering) void answerAsks();
+  }
 });
+
+/** The editor's latest question (src/ide/complete/dotnet.ts), and whether one is being worked out. */
+let asked: ({ id: number } & CompleteAsk) | null = null;
+let answering = false;
+
+async function answerAsks(): Promise<void> {
+  answering = true;
+  try {
+    const rt = await boot(base);
+    while (asked) {
+      const q = asked;
+      asked = null;
+      const lang = q.lang === 'vb' ? 'vb' : 'csharp';
+      let result: string | null = null;
+      try {
+        const json = q.name !== undefined ? rt.runner.Describe?.(lang, q.code, q.pos, q.name) : rt.runner.Complete?.(lang, q.code, q.pos);
+        result = json && json !== 'null' ? json : null;
+      } catch {
+        result = null;
+      }
+      post({ type: 'completion', id: q.id, result });
+      // Let a newer question (or a run) arrive between answers.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+  } catch {
+    if (asked) post({ type: 'completion', id: asked.id, result: null });
+    asked = null;
+  } finally {
+    answering = false;
+  }
+}
 
 interface CompileResult {
   success: boolean;

@@ -31,6 +31,8 @@
     <Compile Include="HostStub.cs" />
     <Compile Include="Harness.cs" />
     <Compile Include="TraceTests.cs" />
+    <Compile Include="CompletionTests.cs" />
+    <Compile Include="../DotNetCoder.Runner/Completion.cs" Link="Completion.cs" />
     <Compile Include="../DotNetCoder.Runner/ConsoleBridge.cs" Link="ConsoleBridge.cs" />
     <Compile Include="../DotNetCoder.Runner/Runner.cs" Link="Runner.cs" />
     <Compile Include="../DotNetCoder.Runner/TraceRecorder.cs" Link="TraceRecorder.cs" />
