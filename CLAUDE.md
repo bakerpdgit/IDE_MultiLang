@@ -225,6 +225,9 @@ bundle. The secrets are `CLOUDFLARE_API_TOKEN` (Cloudflare Pages: Edit) and `CLO
 - A new program is stored only once it is changed, so New twice leaves nothing behind. Whether it
   changed is decided by comparing with what was last stored, never from editor events, which loading a
   program fires too. `saveToHistory` reads everything before its first `await`.
+- A shared entry keeps the program as shared in `<id>:original`, deleted with it. Reset (↺, `resetItem`)
+  fetches a hosted one afresh through `HistoryOptions.refetch` (its link is in `shared.link`; `src/ide`
+  knows nothing of links) and falls back to that copy.
 - Choosing a language goes to the program last `used` in it, except on an unchanged one made with New.
 - `editor.open` empties the undo history; otherwise undo would put one program's code in another.
 

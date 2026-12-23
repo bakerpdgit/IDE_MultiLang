@@ -23,7 +23,7 @@ import { completionFor } from './complete';
 import { JediClient } from './complete/jedi';
 import { confirmDialog } from './dialog';
 import { HistoryPanel } from './history/panel';
-import { ProgramHistory, type Program } from './history/store';
+import { ProgramHistory, type HistoryItem, type Program } from './history/store';
 
 export type { LangId } from './runner/protocol';
 
@@ -37,6 +37,8 @@ export interface SharedProgram {
   key: string;
   /** What the History panel calls it: "main.py from a GitHub gist". */
   what: string;
+  /** If it is hosted somewhere: handed back to `HistoryOptions.refetch` for its current version. */
+  link?: string;
 }
 
 export interface HistoryOptions {
@@ -44,6 +46,8 @@ export interface HistoryOptions {
   openId?: string;
   /** Otherwise fetch this one, add it and open it. If it rejects, the last program opens as usual. */
   shared?: () => Promise<SharedProgram>;
+  /** Fetches a hosted program again, when the visitor resets their copy. Rejects, in words, if it cannot be had. */
+  refetch?: (link: string) => Promise<SharedProgram>;
   /** A program is on screen: its id in the history, or null for a new one not in it yet. */
   onOpen?: (id: string | null) => void;
 }
@@ -221,7 +225,7 @@ class Ide {
     stored: false,
     /** Made with New and not changed yet: choosing a language changes it, rather than going to another program. */
     fresh: false,
-    shared: undefined as { key: string; what: string } | undefined,
+    shared: undefined as HistoryItem['shared'],
     untouched: false,
     time: 0,
     /** As last stored. */
@@ -282,6 +286,7 @@ class Ide {
     this.newBtn = h('button', { class: 'mlide-btn mlide-btn-icon', title: 'New program (this one stays in the history)', 'aria-label': 'New program', onclick: () => void this.newProgram() }, icon('M14 3H6v18h12V7zM14 3v4h4M12 11v6M9 14h6'));
     this.historyPanel.el.hidden = true;
     this.historyPanel.onOpen = (id) => void this.openItem(id);
+    this.historyPanel.onReset = (id) => void this.resetItem(id);
     this.historyPanel.onDelete = (id) => void this.deleteItem(id);
     this.historyPanel.onKeep = (n) => void this.setKeep(n);
 
@@ -565,9 +570,9 @@ class Ide {
 
   private async openShared(history: ProgramHistory, p: SharedProgram) {
     const again = history.items.find((x) => x.untouched && x.shared?.key === p.key && x.lang === p.language);
-    const item = { id: again?.id ?? ProgramHistory.newId(), lang: p.language, time: Date.now(), shared: { key: p.key, what: p.what }, untouched: true };
-    const program: Program = { code: p.code, input: p.input ?? '', files: p.files ?? [], breakpoints: [] };
-    await history.save(item, program);
+    const item = { id: again?.id ?? ProgramHistory.newId(), lang: p.language, time: Date.now(), shared: { key: p.key, what: p.what, original: true, link: p.link }, untouched: true };
+    const program = asProgram(p);
+    await history.saveShared(item, program);
     this.showProgram(language(p.language), item.id, program, asFiles(program.files), { ...item, stored: true });
   }
 
@@ -600,6 +605,44 @@ class Ide {
     this.sessionFiles.delete(id);
     await this.history!.remove(id);
     this.renderHistory();
+  }
+
+  /**
+   * Back to the program as it was shared: the current online version if it is hosted, or, when that
+   * cannot be had, the one that was opened. It is fetched before asking, so that the question can say
+   * what the answer will do, and so that nothing can be typed in between.
+   */
+  private async resetItem(id: string) {
+    const history = this.history;
+    const link = history?.find(id)?.shared?.link;
+    const kept = await history?.readOriginal(id);
+    if (!history || !kept) return;
+    let program = kept;
+    let offline = '';
+    if (link && this.historyOpts?.refetch) {
+      this.setStatus('Fetching the original…', 'busy');
+      await this.historyOpts.refetch(link).then((p) => void (program = asProgram(p)), (e: Error) => void (offline = e.message));
+      this.setStatus('', '');
+    }
+    await history.refresh();
+    const item = history.find(id);
+    if (!item?.shared || this.host.running) return this.renderHistory();
+    const here = id === this.entry.id;
+    const notes = [
+      offline && `The online version could not be fetched (${offline.replace(/\.$/, '')}), so this goes back to the version you opened.`,
+      program.code !== kept.code && 'The online version has changed since you opened it: you will get the new one.',
+    ].filter(Boolean);
+    const changed = here ? !this.entry.untouched || this.unsaved() : !item.untouched;
+    if (changed && !(await confirmDialog(this.root, 'Reset to the original?', ['Your changes to this program will be lost. This cannot be undone.', ...notes].join('\n\n'), 'Reset'))) return;
+    if (here) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = 0;
+    } else this.leave();
+    const next = { id, lang: item.lang, time: Date.now(), shared: item.shared, untouched: true };
+    await history.saveShared(next, program);
+    this.showProgram(language(item.lang), id, program, asFiles(program.files), { ...next, stored: true });
+    this.sessionFiles.delete(id);
+    this.setStatus(offline ? 'Reset to the version you opened' : 'Reset to the original', 'ok');
   }
 
   private async setKeep(n: number) {
@@ -1039,6 +1082,7 @@ class Ide {
   }
 }
 
+const asProgram = (p: SharedProgram): Program => ({ code: p.code, input: p.input ?? '', files: p.files ?? [], breakpoints: [] });
 const asFiles = (kept: KeptFile[]): DataFile[] => kept.map((f) => ({ name: f.name, data: f.data, keep: true, badge: null }));
 
 /** A line drawing for a button, from one SVG path. */

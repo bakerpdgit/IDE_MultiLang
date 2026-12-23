@@ -27,8 +27,11 @@ export interface HistoryItem {
   used: number;
   /** A line of the program to know it by. */
   preview: string;
-  /** It came from a share link: which one, and what it was called. */
-  shared?: { key: string; what: string };
+  /**
+   * It came from a share link: which one, and what it was called. `original`: the program as shared
+   * is kept beside it, to go back to. `link`: where to fetch it afresh, if it is hosted.
+   */
+  shared?: { key: string; what: string; original?: boolean; link?: string };
   /** Still exactly as it was shared. */
   untouched?: boolean;
 }
@@ -78,6 +81,8 @@ export class ProgramHistory {
   }
 
   private body = (id: string) => `${this.problemId}:history:${id}`;
+  private original = (id: string) => `${this.body(id)}:original`;
+  private forget = (id: string) => Promise.all([this.store.del(this.body(id)), this.store.del(this.original(id))]);
 
   static newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
@@ -111,6 +116,8 @@ export class ProgramHistory {
   }
 
   read = (id: string): Promise<Program | undefined> => this.store.get<Program>(this.body(id));
+  /** A shared program as it was shared. */
+  readOriginal = (id: string): Promise<Program | undefined> => this.store.get<Program>(this.original(id));
   find = (id: string) => this.items.find((x) => x.id === id);
 
   /** The program last on screen in a language. */
@@ -125,6 +132,12 @@ export class ProgramHistory {
     await this.change((items) => [entry, ...items.filter((x) => x.id !== entry.id)], entry.id);
   }
 
+  /** Stores a program exactly as it was shared, and that version of it to go back to. */
+  async saveShared(item: Omit<HistoryItem, 'preview' | 'used'>, program: Program): Promise<void> {
+    await this.store.set(this.original(item.id), program);
+    await this.save(item, program);
+  }
+
   /** Notes that a program is on screen, for `latest`. */
   touch(id: string): Promise<void> {
     return this.change((items) => items.map((x) => (x.id === id ? { ...x, used: Date.now() } : x)), id);
@@ -132,7 +145,7 @@ export class ProgramHistory {
 
   async remove(id: string): Promise<void> {
     await this.change((items) => items.filter((x) => x.id !== id));
-    await this.store.del(this.body(id));
+    await this.forget(id);
   }
 
   async setKeep(n: number, spare?: string): Promise<void> {
@@ -148,6 +161,6 @@ export class ProgramHistory {
       dropped = t.dropped;
       return t.kept;
     });
-    await Promise.all(dropped.map((x) => this.store.del(this.body(x.id))));
+    await Promise.all(dropped.map((x) => this.forget(x.id)));
   }
 }
