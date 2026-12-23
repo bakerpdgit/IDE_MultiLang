@@ -83,10 +83,13 @@ test('deleting a program, and keeping fewer', async ({ page }) => {
 
 test('work saved before there was a history is taken into it', async ({ page }) => {
   await openFresh(page);
+  // From a page with no editor: one still starting up would save its empty history over this.
+  await page.goto('/help.html');
   await page.evaluate(
     () =>
       new Promise<void>((done) => {
-        const r = indexedDB.open('ide-multilang');
+        const r = indexedDB.open('ide-multilang', 1);
+        r.onupgradeneeded = () => void r.result.createObjectStore('kv');
         r.onsuccess = () => {
           const t = r.result.transaction('kv', 'readwrite');
           const s = t.objectStore('kv');
@@ -96,7 +99,7 @@ test('work saved before there was a history is taken into it', async ({ page }) 
         };
       }),
   );
-  await page.reload();
+  await page.goto('/');
   await expect(code(page)).toContainText('old java');
   await expect(page.getByRole('textbox', { name: 'Test Input' })).toHaveValue('5');
   await page.getByRole('button', { name: 'History' }).click();
