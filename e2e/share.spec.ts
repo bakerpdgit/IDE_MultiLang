@@ -80,8 +80,8 @@ test('a program too long for a link greys the option out and says why; embed cod
 test('a share link adds to the history: changes are kept, and the link again gives a fresh copy', async ({ page }) => {
   await openFresh(page);
   await setCode(page, 'python', 'print("mine")\n');
-  await page.waitForTimeout(900); // saved as typed, after 600 ms
   await page.getByRole('button', { name: 'History' }).click();
+  await page.waitForTimeout(900); // the code is saved 600 ms after it changes, and that the panel is open at once
   const rows = page.locator('.mlide-history-open');
   const files: Record<string, string> = { [`/ann/${ID}/raw/hello.py`]: 'print("one")\n' };
   await hosts(page, files);
