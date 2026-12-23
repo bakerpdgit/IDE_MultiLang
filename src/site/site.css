@@ -143,6 +143,18 @@ body {
     display: none;
   }
 }
+@media (max-width: 560px) {
+  .site-header {
+    padding: 8px 10px;
+    gap: 8px;
+  }
+  .site-nav {
+    gap: 8px;
+  }
+  .site-brand span:last-child {
+    display: none;
+  }
+}
 
 /* Help page */
 .help {

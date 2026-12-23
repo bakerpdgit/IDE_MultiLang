@@ -1054,7 +1054,9 @@
   padding: 6px 14px;
   border-radius: 6px;
   border: 1px solid #c5ccd8;
-  background: #fff;
+  /* The dialog's own colours: it follows the page's colour scheme, outside .mlide's variables. */
+  background: Canvas;
+  color: CanvasText;
   cursor: pointer;
 }
 .mlide-dialog .mlide-btn-primary {
