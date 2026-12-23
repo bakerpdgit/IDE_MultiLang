@@ -68,11 +68,12 @@ function mountWithHistory() {
       openId: link && typeof at === 'string' ? at : undefined,
       shared: link
         ? () =>
-            sharedProgram(link, site).catch((e: Error) => {
+            sharedProgram(link, site).then((p) => (link.kind === 'hosted' ? { ...p, link: location.search + location.hash } : p)).catch((e: Error) => {
               holder.before((failed = failedBar(e.message, false)));
               throw e;
             })
         : undefined,
+      refetch: (l) => sharedProgram(readLink(new URL(l, site).search, new URL(l, site).hash)!, site),
       onOpen: (id) => {
         const first = here === undefined;
         here = id;

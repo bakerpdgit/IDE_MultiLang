@@ -12,6 +12,7 @@ export class HistoryPanel {
   private keep: HTMLSelectElement;
   private locked = false;
   onOpen: (id: string) => void = () => {};
+  onReset: (id: string) => void = () => {};
   onDelete: (id: string) => void = () => {};
   onKeep: (n: number) => void = () => {};
 
@@ -41,6 +42,7 @@ export class HistoryPanel {
             h('span', { class: 'mlide-history-line' }, x.preview),
           ),
         ),
+        x.shared?.original ? h('button', { class: 'mlide-icon-btn', disabled: this.locked, title: 'Reset to the original', 'aria-label': `Reset to the original: ${x.shared.what}, ${time}`, onclick: () => this.onReset(x.id) }, '↺') : null,
         h('button', { class: 'mlide-icon-btn', disabled: this.locked, title: 'Delete this program', 'aria-label': `Delete the ${language(x.lang).label} program from ${time}`, onclick: () => this.onDelete(x.id) }, '×'),
       );
     });

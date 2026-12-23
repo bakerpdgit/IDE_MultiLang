@@ -123,6 +123,75 @@ test('a share link adds to the history: changes are kept, and the link again giv
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
+test('a shared program can be reset: to the online version, or the one opened if that has gone', async ({ page }) => {
+  await openFresh(page);
+  const text = page.locator('.cm-content');
+  const rows = page.locator('.mlide-history-item');
+  const change = (c: string) => page.evaluate((x) => (window as unknown as { multicoder: { setCode(c: string): void } }).multicoder.setCode(x), c);
+  const dialog = page.getByRole('dialog');
+  const files: Record<string, string> = { [`/ann/${ID}/raw/hello.py`]: 'print("one")\n' };
+  await hosts(page, files);
+  await page.goto(`/?lang=python&gist=ann/${ID}/hello.py`);
+  await expect(text).toContainText('one');
+  await page.getByRole('button', { name: 'History' }).click();
+  const reset = rows.filter({ hasText: 'hello.py' }).getByRole('button', { name: /^Reset/ });
+
+  // Cancelled, nothing changes. A program of one's own has nothing to reset to.
+  await change('print("my answer")\n');
+  await page.waitForTimeout(900);
+  await reset.click();
+  await expect(dialog).toContainText('Your changes to this program will be lost');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(text).toContainText('my answer');
+  await page.getByRole('button', { name: 'New program' }).click();
+  await change('# mine\n');
+  await page.waitForTimeout(900);
+  await expect(rows).toHaveCount(2);
+  await expect(page.getByRole('button', { name: /^Reset/ })).toHaveCount(1);
+
+  // From another program, and after the sharer has corrected it.
+  files[`/ann/${ID}/raw/hello.py`] = 'print("corrected")\n';
+  await reset.click();
+  await expect(dialog).toContainText('changed since you opened it');
+  await dialog.getByRole('button', { name: 'Reset' }).click();
+  await expect(text).toContainText('corrected');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.filter({ hasText: '# mine' })).toHaveCount(1);
+
+  // Gone: back to the version last fetched. Typed but not yet saved counts as a change.
+  delete files[`/ann/${ID}/raw/hello.py`];
+  await change('print("broken")\n');
+  await reset.click();
+  await expect(dialog).toContainText('could not be fetched');
+  await dialog.getByRole('button', { name: 'Reset' }).click();
+  await expect(text).toContainText('corrected');
+  await page.waitForTimeout(900);
+  await page.reload();
+  await expect(text).toContainText('corrected');
+});
+
+test('a program held in its link is reset to it, input and files too', async ({ page, browser }) => {
+  await openFresh(page);
+  await setCode(page, 'javascript', 'console.log("given");\n', '5');
+  await openDialog(page);
+  await share(page).getByRole('button', { name: /^.*Link The program/ }).click();
+  const other = await student(browser, await theLink(page));
+  await expect(other.locator('.cm-content')).toContainText('given');
+  await other.evaluate(() => {
+    const m = (window as unknown as { multicoder: { setCode(c: string): void; setInput(i: string): void } }).multicoder;
+    m.setCode('// spoilt');
+    m.setInput('9');
+  });
+  await other.waitForTimeout(900);
+  await other.reload();
+  await expect(other.locator('.cm-content')).toContainText('spoilt');
+  await other.getByRole('button', { name: 'History' }).click();
+  await other.getByRole('button', { name: /^Reset/ }).click();
+  await other.getByRole('dialog').getByRole('button', { name: 'Reset' }).click();
+  await expect(other.locator('.cm-content')).toContainText('given');
+  await expect(other.getByRole('textbox', { name: 'Test Input' })).toHaveValue('5');
+});
+
 test('GitHub Gist: from a username to a link', async ({ page, browser }) => {
   const errors = watchForErrors(page, [/404/]);
   const files: Record<string, string> = { [`/ann/${ID}/raw/hello.py`]: 'print("gist")\n' };

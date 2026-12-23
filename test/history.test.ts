@@ -27,6 +27,19 @@ describe('the history', () => {
     expect((await two.read('a10'))?.code).toBe('z');
   });
 
+  it('keeps a shared program as it was shared until the program goes', async () => {
+    const store = memoryStore();
+    const h = new ProgramHistory(store, 'p');
+    await h.load([]);
+    const it = { id: 's', lang: 'python' as const, time: 1, shared: { key: 'k', what: 'w', original: true } };
+    await h.saveShared(it, program('given'));
+    await h.save(it, program('changed'));
+    expect((await h.read('s'))?.code).toBe('changed');
+    expect((await h.readOriginal('s'))?.code).toBe('given');
+    await h.remove('s');
+    expect(await h.readOriginal('s')).toBeUndefined();
+  });
+
   it('takes in the programs saved before there was a history, once', async () => {
     const store = memoryStore();
     await store.set('p:lang', 'java');
