@@ -1,9 +1,9 @@
 /**
- * Opening a share link. The program goes into a storage namespace of its own (`shareId`), written
- * before the IDE is mounted, so the visitor's own work is never touched and their changes to a
- * shared program are there when they open the link again.
+ * Opening a share link. On the site the program is added to the visitor's history
+ * (`sharedProgram`). In an iframe there is no history: it goes into a storage namespace of its own
+ * (`shareId`), written before the IDE is mounted, so the visitor's changes are there next time.
  */
-import type { IdeHandle } from '../../ide';
+import type { IdeHandle, SharedProgram } from '../../ide';
 import { confirmDialog } from '../../ide/dialog';
 import { h } from '../../ide/dom';
 import { validFileName } from '../../ide/files';
@@ -33,7 +33,15 @@ async function fetchProgram(link: ShareLink, site: string): Promise<Program> {
 
 const bytesOf = (p: Program) => (p.files ?? []).filter(([name]) => validFileName(name) === null).map(([name, text]) => ({ name, data: new TextEncoder().encode(text) }));
 
-/** Fetches what the link shares and puts it in the browser's store. Throws, in words, if it cannot. */
+const describe = (link: ShareLink, p: Program) => (link.kind === 'code' ? `${language(p.lang).label} program` : `${sourceFileName(link.source) || 'a program'} from ${PLACES[link.source.kind]}`);
+
+/** What the link shares, for the history. Rejects, in words, if it cannot be had. */
+export async function sharedProgram(link: ShareLink, site: string): Promise<SharedProgram> {
+  const p = await fetchProgram(link, site);
+  return { language: p.lang, code: p.code, input: p.input, files: bytesOf(p), key: shareId(link), what: link.kind === 'code' ? 'from a link' : describe(link, p) };
+}
+
+/** For an iframe: fetches what the link shares and puts it in the browser's store. Throws, in words, if it cannot. */
 export async function openShared(link: ShareLink, site: string): Promise<Opened> {
   const problemId = shareId(link);
   const store = await openStore();
@@ -55,8 +63,7 @@ export async function openShared(link: ShareLink, site: string): Promise<Opened>
   const newer = changed && origin.code !== program.code;
   if (!changed) await Promise.all([store.set(k.code(program.lang), program.code), store.set(originKey, program)]);
   if (!origin) await Promise.all([store.set(k.input, program.input ?? ''), store.set(k.files, bytesOf(program))]);
-  const what = link.kind === 'code' ? `${language(program.lang).label} program` : `${sourceFileName(link.source) || 'a program'} from ${PLACES[link.source.kind]}`;
-  return { problemId, program, what, newer, offline };
+  return { problemId, program, what: describe(link, program), newer, offline };
 }
 
 /** Back to the shared version, in the editor and in the store. */
@@ -72,12 +79,12 @@ async function startAgain(ide: IdeHandle, o: Opened): Promise<void> {
   await Promise.all([store.set(keys(o.problemId).code(o.program.lang), o.program.code), store.set(`${o.problemId}:shared`, o.program)]);
 }
 
-/** The strip above a shared program: what it is, and the way back to the original. */
-export function sharedBar(o: Opened, ide: () => IdeHandle, root: HTMLElement, embed: boolean): HTMLElement {
+/** The strip above a shared program in an iframe: what it is, the way back to the original, and to the site. */
+export function sharedBar(o: Opened, ide: () => IdeHandle, root: HTMLElement): HTMLElement {
   const note = h('span', { class: 'shared-note' });
   const again = h('button', { class: 'share-btn share-small' });
   const label = (newer: boolean) => {
-    note.textContent = newer ? 'The shared version has changed since you opened it.' : embed ? '' : 'Your changes are kept in this browser, apart from your own programs.';
+    note.textContent = newer ? 'The shared version has changed since you opened it.' : '';
     note.classList.toggle('shared-newer', newer);
     again.textContent = newer ? 'Get the new version' : 'Start again';
   };
@@ -94,17 +101,17 @@ export function sharedBar(o: Opened, ide: () => IdeHandle, root: HTMLElement, em
   // Built by hand: URLSearchParams would re-encode the rest of the query.
   full.search = full.search.slice(1).split('&').filter((p) => p && !/^embed(=|$)/.test(p)).join('&');
   return h('div', { class: 'shared-bar' },
-    h('span', { class: 'shared-what' }, embed ? '' : 'Shared: ', h('b', {}, o.what)),
+    h('span', { class: 'shared-what' }, h('b', {}, o.what)),
     note,
     h('span', { class: 'shared-space' }),
     again,
-    embed ? h('a', { href: full.href, target: '_blank', rel: 'noopener' }, 'Open in MultiCoder ↗') : h('a', { href: './' }, 'My own programs'),
+    h('a', { href: full.href, target: '_blank', rel: 'noopener' }, 'Open in MultiCoder ↗'),
   );
 }
 
 export function failedBar(message: string, embed: boolean): HTMLElement {
   return h('div', { class: 'shared-bar shared-failed', role: 'alert' },
-    h('span', {}, h('b', {}, 'The shared program could not be opened. '), message, embed ? '' : ' This is your own editor.'),
+    h('span', {}, h('b', {}, 'The shared program could not be opened. '), message, embed ? '' : ' Your last program is open instead; if you have opened this one before, it is in your History.'),
     h('span', { class: 'shared-space' }),
     h('button', { class: 'share-btn share-small', onclick: () => location.reload() }, 'Try again'),
   );

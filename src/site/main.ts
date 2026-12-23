@@ -1,14 +1,14 @@
 /**
  * The standalone MultiCoder site: a header, the IDE filling the page, and a theme switch. A share
- * link (share/links.ts) opens its program instead of the visitor's own; `?embed` leaves the header out.
+ * link (share/links.ts) adds its program to the history; `?embed` leaves the header and history out.
  */
 import './site.css';
 import './share/share.css';
-import { mountIDE, type IdeHandle } from '../ide';
+import { mountIDE, type IdeHandle, type IdeOptions } from '../ide';
 import { h } from '../ide/dom';
 import { autocompleteOn, header, initTheme, onAutocomplete, onTraceSteps, traceSteps } from './chrome';
 import { readLink } from './share/links';
-import { failedBar, openShared, sharedBar, type Opened } from './share/open';
+import { failedBar, openShared, sharedBar, sharedProgram } from './share/open';
 
 const site = new URL('./', location.href).href;
 const embed = new URLSearchParams(location.search).has('embed');
@@ -24,35 +24,66 @@ share.addEventListener('click', () => {
 if (!embed) document.body.append(header('ide', share));
 document.body.append(holder);
 
-function mount(problemId: string, opened?: Opened) {
-  ide = mountIDE(holder, {
-    problemId,
-    theme,
-    traceMaxSteps: traceSteps(),
-    autocomplete: autocompleteOn(),
-    ...(opened ? { language: opened.program.lang, starterCode: { [opened.program.lang]: opened.program.code } } : {}),
-  });
+function mount(options: IdeOptions) {
+  ide = mountIDE(holder, { theme, traceMaxSteps: traceSteps(), autocomplete: autocompleteOn(), ...options });
   onTraceSteps((n) => ide.setTraceMaxSteps(n));
   onAutocomplete((on) => ide.setAutocomplete(on));
   // For the end-to-end tests and the curious: the same handle an embedding page gets.
   (window as unknown as { multicoder: IdeHandle }).multicoder = ide;
 }
 
-const own = embed ? 'embed' : 'solo';
 const link = readLink(location.search, location.hash);
-if (!link) mount(own);
-else {
+if (embed) mountEmbedded();
+else mountWithHistory();
+
+/** In an iframe: the one program, and no history. */
+function mountEmbedded() {
+  if (!link) return mount({ problemId: 'embed' });
   holder.append(h('p', { class: 'shared-loading', role: 'status' }, 'Opening the shared program…'));
   openShared(link, site).then(
     (o) => {
-      holder.before(sharedBar(o, () => ide, document.body, embed));
-      mount(o.problemId, o);
+      holder.before(sharedBar(o, () => ide, document.body));
+      mount({ problemId: o.problemId, language: o.program.lang, starterCode: { [o.program.lang]: o.program.code } });
     },
     (e: Error) => {
-      holder.before(failedBar(e.message, embed));
-      mount(own);
+      holder.before(failedBar(e.message, true));
+      mount({ problemId: 'embed' });
     },
   );
+}
+
+/**
+ * The site itself: a share link adds its program to the history. The page's `history.state` then
+ * says which entry that was, so reloading returns to it, changes and all, while following the link
+ * again (a new page, with no state) adds a fresh copy. Moving to another program drops the link
+ * from the address, or a reload would come back to it.
+ */
+function mountWithHistory() {
+  const at: unknown = (window.history.state as { program?: unknown } | null)?.program;
+  let failed: HTMLElement | null = null;
+  let here: string | null | undefined;
+  mount({
+    problemId: 'solo',
+    history: {
+      openId: link && typeof at === 'string' ? at : undefined,
+      shared: link
+        ? () =>
+            sharedProgram(link, site).catch((e: Error) => {
+              holder.before((failed = failedBar(e.message, false)));
+              throw e;
+            })
+        : undefined,
+      onOpen: (id) => {
+        const first = here === undefined;
+        here = id;
+        if (!link) return;
+        // A link that failed stays in the address, for Try again.
+        if (first) return void (failed || window.history.replaceState({ program: id }, ''));
+        failed?.remove();
+        window.history.replaceState(null, '', site);
+      },
+    },
+  });
 }
 
 // A link pasted into a tab that already shows the site changes only the fragment: no page load.

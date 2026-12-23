@@ -25,7 +25,7 @@ CodeMirror closes brackets as you type.
 - `src/ide/`: the embeddable component, no site code. `index.ts` (`mountIDE`, the `Ide` class and its
   handle), `languages.ts` (registry and worker URLs), `runner/` (protocol and `RunnerHost`), `files.ts` and
   `filesPanel.ts` (data files), `storage.ts` (IndexedDB), `trace/` (format, JS instrumenter, viewer),
-  `editor.ts` (CodeMirror 6), `ide.css` (everything scoped under `.mlide`), `tk/` (the Window pane
+  `history/` (recent programs), `editor.ts` (CodeMirror 6), `ide.css` (everything scoped under `.mlide`), `tk/` (the Window pane
   and the tkinter renderer, styled by `tk.css` under `.tkx-`).
 - `src/workers/`: one module worker per family: `python`, `js`, `java`, `dotnet` (C# and VB), `cpp`.
   `python/tk/` holds tkinter and turtle for the Python worker.
@@ -199,11 +199,13 @@ bundle. The secrets are `CLOUDFLARE_API_TOKEN` (Cloudflare Pages: Edit) and `CLO
   `?lang=&drive=id&name=` name a hosted file, with `#with=` for its Test Input and data files; `?embed`
   hides the header, for an iframe. Links already handed out must keep working. A program goes in the
   fragment, so no server sees it. Limits: 8,000 characters for a link, 50,000 for embed code.
-- **A shared program has a storage namespace of its own** (`shareId`, passed as `problemId`), written
-  to IndexedDB *before* `mountIDE` (`open.ts`), so it never touches the visitor's `solo` work.
-  `<id>:shared` holds the version their copy came from: an unchanged copy follows the hosted file, a
-  changed one is kept and the new version offered. Anything that resets it must write the store at
-  once: the editor's own save is 600 ms late.
+- On the site a link **adds its program to the history** (below). `history.state` holds the entry's id, so
+  a reload returns to it while following the link again adds a fresh copy (or refreshes one still
+  `untouched`); moving to another program takes the link out of the address.
+- **In an iframe** (`?embed`) there is no history: the program has a storage namespace of its own
+  (`shareId`, passed as `problemId`), written to IndexedDB *before* `mountIDE` (`openShared`).
+  `<id>:shared` holds the version the visitor's copy came from: an unchanged copy follows the hosted
+  file, a changed one is kept and the new version offered.
 - Opening a hosted link fetches the raw file only, never GitHub's API (about 60 requests an hour per
   network, which a class shares). Only the wizard lists gists, repositories and folders.
 - The wizard's last step calls the same `fetchSource` as opening a link, so a private file is found
@@ -212,6 +214,19 @@ bundle. The secrets are `CLOUDFLARE_API_TOKEN` (Cloudflare Pages: Edit) and `CLO
   `Content-Disposition`, which only a real download has. It takes an id, never an address, so it is
   not an open proxy. The dev and preview servers run the same function (`vite.config.ts`).
 - `test/share.test.ts`, `e2e/share.spec.ts` (GitHub and Drive played through `page.route`).
+
+### History (`src/ide/history/`, `IdeOptions.history`, off by default, on for the site)
+- One entry is one program in one language with its Test Input, kept files and breakpoints. Without the
+  option the IDE keeps one program per language (`keys().code`), as embedding sites expect: both paths
+  live in `index.ts` (`saveNow`, `switchLanguage`, `restore`).
+- `<problem>:history` is the index and `<problem>:history:<id>` each program. **Change the index only
+  through `Store.update`** (one transaction): a share link opens a second tab, and two tabs writing
+  back what they read would lose programs. The program on screen is never the one dropped.
+- A new program is stored only once it is changed, so New twice leaves nothing behind. Whether it
+  changed is decided by comparing with what was last stored, never from editor events, which loading a
+  program fires too. `saveToHistory` reads everything before its first `await`.
+- Choosing a language goes to the program last `used` in it, except on an unchanged one made with New.
+- `editor.open` empties the undo history; otherwise undo would put one program's code in another.
 
 ### Autocomplete (`src/ide/complete/`)
 - One completion extension per language (`completionFor`, in the editor's `complete` Compartment),

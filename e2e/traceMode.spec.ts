@@ -96,6 +96,8 @@ test('a stopped endless loop is still replayed, and says why it ended', async ({
 });
 
 test('an error is kept in full on the Errors tab, whichever trace step is shown', async ({ page }) => {
+  // Narrow enough that a trace toolbar over the top row would cover "(see errors)".
+  await page.setViewportSize({ width: 1100, height: 720 });
   const errors = watchForErrors(page);
   await openFresh(page);
   await setCode(page, 'python', 'x = 103\nresults = []\nwhile x > 100:\n    z = [x, x, 2 * x]\n    results.append()\n    x -= 1\n');

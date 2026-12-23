@@ -1,6 +1,6 @@
 /**
  * The floating "Post-Run Trace Mode" toolbar: shown while a recorded run is being replayed, over
- * the IDE's top row at first, dragged anywhere inside the IDE by its title. Its buttons move
+ * the editor's top right corner at first, dragged anywhere inside the IDE by its title. Its buttons move
  * through the run as a debugger would (trace/debug.ts); Exit and ✕ end trace mode.
  */
 import { h } from '../dom';
@@ -109,7 +109,7 @@ export class TraceToolbar {
     return !this.el.hidden;
   }
 
-  /** Where it goes (null: over the top row, at the right). */
+  /** Where it goes (null: under the top row, at the right). */
   setPosition(pos: ToolbarPosition | null): void {
     this.pos = pos;
     if (this.visible) this.place();
@@ -128,7 +128,9 @@ export class TraceToolbar {
     const box = this.container.getBoundingClientRect();
     const w = this.el.offsetWidth || 420;
     const x = this.pos ? this.pos.x : Math.max(8, box.width - w - 12);
-    const y = this.pos ? this.pos.y : 4;
+    // Not over the top row: it would cover the status and its "(see errors)" link.
+    const row = this.container.querySelector('.mlide-toolbar')?.getBoundingClientRect();
+    const y = this.pos ? this.pos.y : row ? row.bottom - box.top + 6 : 4;
     this.moveTo(x, y);
   }
 

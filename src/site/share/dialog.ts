@@ -240,7 +240,7 @@ class ShareDialog {
       h('label', { class: 'share-label' }, known ? 'Opens in' : 'Which language is it?', select),
       extras.el,
       out,
-      h('p', { class: 'share-note' }, `The link follows the file: change it on ${source.kind === 'drive' ? 'Google Drive (use “Manage versions” to upload over it)' : 'GitHub'} and the same link opens the new version, usually within a few minutes. Anyone who has already changed their copy keeps it, and is offered the new one.`),
+      h('p', { class: 'share-note' }, `The link follows the file: change it on ${source.kind === 'drive' ? 'Google Drive (use “Manage versions” to upload over it)' : 'GitHub'} and the same link opens the new version, usually within a few minutes. Anyone who has already opened it keeps their copy in their History; opening the link again adds the new version.`),
     ], [this.back(back), h('button', { class: 'share-btn', onclick: () => this.dlg.close() }, 'Done')]);
     void update(extras.latest());
   }
