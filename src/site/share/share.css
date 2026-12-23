@@ -1,0 +1,320 @@
+/* The Share button, the Share pop-up and the bar above a shared program. */
+.site-share {
+  font: 700 14px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  padding: 6px 16px;
+  border-radius: 7px;
+  border: 1px solid var(--site-accent);
+  background: transparent;
+  color: var(--site-accent);
+  cursor: pointer;
+}
+.site-share:hover {
+  background: var(--site-accent);
+  color: var(--site-head);
+}
+
+.share {
+  box-sizing: border-box;
+  width: min(620px, calc(100vw - 24px));
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  border: 1px solid var(--site-border);
+  border-radius: 12px;
+  background: var(--site-head);
+  color: var(--site-text);
+  box-shadow: 0 16px 50px rgba(0, 0, 0, 0.35);
+}
+.share[open] {
+  display: flex;
+  flex-direction: column;
+}
+.share::backdrop {
+  background: rgba(10, 15, 25, 0.5);
+}
+.share [hidden] {
+  display: none;
+}
+.share-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px 20px 0;
+}
+.share-head h2 {
+  margin: 0;
+  font-size: 20px;
+  outline: none;
+}
+.share-step {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--site-muted);
+}
+.share-x {
+  font-size: 16px;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--site-muted);
+  cursor: pointer;
+}
+.share-x:hover {
+  background: var(--site-code-bg);
+}
+.share-body {
+  padding: 4px 20px 18px;
+  overflow: auto;
+}
+.share-body a,
+.shared-bar a {
+  color: var(--site-accent);
+}
+.share-body code {
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  background: var(--site-code-bg);
+  border-radius: 5px;
+  padding: 1px 5px;
+}
+.share-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--site-border);
+}
+.share-lead {
+  margin: 6px 0 12px;
+  color: var(--site-muted);
+}
+.share-option {
+  font: inherit;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 10px 14px;
+  text-align: left;
+  border: 1px solid var(--site-border);
+  border-radius: 9px;
+  background: var(--site-bg);
+  color: var(--site-text);
+  cursor: pointer;
+}
+.share-option:hover:not(:disabled) {
+  border-color: var(--site-accent);
+}
+.share-option:disabled {
+  cursor: not-allowed;
+  background: none;
+  border-style: dashed;
+}
+.share-option:disabled b,
+.share-option:disabled .share-icon {
+  opacity: 0.5;
+}
+.share-option b,
+.share-what,
+.share-why {
+  display: block;
+}
+.share-what,
+.share-why {
+  font-size: 13.5px;
+  color: var(--site-muted);
+}
+.share-icon {
+  font-size: 20px;
+  width: 26px;
+  text-align: center;
+}
+.share-btn {
+  font: 600 14px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  padding: 7px 14px;
+  border-radius: 7px;
+  border: 1px solid var(--site-border);
+  background: var(--site-bg);
+  color: var(--site-text);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.share-btn:hover:not(:disabled) {
+  border-color: var(--site-accent);
+}
+.share-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.share-primary {
+  background: var(--site-accent);
+  border-color: var(--site-accent);
+  color: var(--site-head);
+}
+.share-small {
+  padding: 3px 10px;
+  font-size: 13px;
+}
+:is(.share, .shared-bar, .site-nav) :is(button, a, input, select, textarea, summary):focus-visible {
+  outline: 2px solid var(--site-accent);
+  outline-offset: 2px;
+}
+.share-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 6px 0;
+}
+.share-steps {
+  padding-left: 22px;
+}
+.share-steps li {
+  margin: 8px 0;
+}
+.share-label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 12px 0;
+  font-weight: 600;
+}
+.share-field,
+.share-copy {
+  box-sizing: border-box;
+  width: 100%;
+  font: 14px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  padding: 8px 10px;
+  border: 1px solid var(--site-border);
+  border-radius: 7px;
+  background: var(--site-bg);
+  color: var(--site-text);
+}
+.share-copyrow {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 12px 0;
+}
+.share-copy {
+  font: 12.5px/1.45 ui-monospace, 'Cascadia Code', Consolas, monospace;
+  word-break: break-all;
+  resize: vertical;
+}
+.share-extras {
+  margin: 12px 0;
+  padding: 6px 12px 8px;
+  border: 1px solid var(--site-border);
+  border-radius: 8px;
+}
+.share-extras legend {
+  font-weight: 600;
+  padding: 0 4px;
+}
+.share-extras label {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.share-note {
+  font-size: 13px;
+  color: var(--site-muted);
+}
+.share-warn,
+.share-problem,
+.share-good {
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 14px;
+}
+.share-warn {
+  background: rgba(230, 160, 30, 0.16);
+}
+.share-problem {
+  background: rgba(214, 69, 69, 0.16);
+}
+.share-good {
+  background: rgba(47, 179, 106, 0.16);
+}
+.share-list {
+  list-style: none;
+  margin: 10px 0;
+  padding: 0;
+  max-height: 46vh;
+  overflow: auto;
+  border: 1px solid var(--site-border);
+  border-radius: 8px;
+}
+.share-list li + li {
+  border-top: 1px solid var(--site-border);
+}
+.share-item {
+  font: inherit;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 12px;
+  border: none;
+  background: none;
+  color: var(--site-text);
+  text-align: left;
+  cursor: pointer;
+}
+.share-item:hover:not(:disabled) {
+  background: var(--site-code-bg);
+}
+.share-item:focus-visible {
+  outline-offset: -2px !important;
+}
+.share-item:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.share-item-name {
+  overflow-wrap: anywhere;
+}
+.share-item-note {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--site-muted);
+}
+.share-path {
+  margin: 8px 0 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* ── a shared program ── */
+.shared-bar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 5px 16px;
+  font-size: 13.5px;
+  background: var(--site-code-bg);
+  border-bottom: 1px solid var(--site-border);
+}
+.shared-note {
+  color: var(--site-muted);
+}
+.shared-newer {
+  color: var(--site-text);
+  font-weight: 600;
+}
+.shared-space {
+  flex: 1;
+}
+.shared-failed {
+  background: rgba(214, 69, 69, 0.16);
+}
+.shared-loading {
+  padding: 24px;
+  color: var(--site-muted);
+}

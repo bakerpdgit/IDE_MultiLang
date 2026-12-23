@@ -11,7 +11,7 @@
     <div class="help-scroll">
       <main class="help">
         <h1>Help</h1>
-        <p class="help-muted">MultiCoder runs Python, JavaScript, Java, C++, C# and Visual Basic entirely in your browser. Nothing you write is sent anywhere.</p>
+        <p class="help-muted">MultiCoder runs Python, JavaScript, Java, C++, C# and Visual Basic entirely in your browser. Nothing you write is sent anywhere unless you choose to share it.</p>
         <ul class="help-toc">
           <li><a href="#running">Running a program</a></li>
           <li><a href="#input">Test input</a></li>
@@ -19,6 +19,7 @@
           <li><a href="#trace">Trace and breakpoints</a></li>
           <li><a href="#stop">Stop, time and output limits</a></li>
           <li><a href="#saving">What is saved</a></li>
+          <li><a href="#sharing">Sharing a program</a></li>
           <li><a href="#languages">Notes for each language</a></li>
           <li><a href="#embedding">Embedding the editor in another site</a></li>
         </ul>
@@ -65,6 +66,16 @@
         <h2 id="saving">What is saved</h2>
         <p>Your code for each language, the test input, the language last used and any files marked <b>Keep</b> are saved in this browser (not on any server) every time you run and as you type. They survive reloading the page and closing the browser, but not clearing the site's data.</p>
 
+        <h2 id="sharing">Sharing a program</h2>
+        <p><b>Share</b>, at the top of the page, makes a link that opens a program here in the right language. It shares the program in the editor, or a file you keep online:</p>
+        <ul>
+          <li><b>Link</b>: the program is inside the link itself, in the part after <code>#</code>, which browsers do not send to any server. It is greyed out when the link would be over 8,000 characters, because email and chat apps cut long links short. The link is a copy: change the program and you need a new one.</li>
+          <li><b>Embed code</b>: HTML (an <code>&lt;iframe&gt;</code>) to paste into another web page, which shows the editor there with the program in it. It can hold a much longer program than a link.</li>
+          <li><b>GitHub Gist</b>, <b>GitHub repository</b> and <b>Google Drive</b>: step-by-step instructions for putting the file online, then finding it by your GitHub username or its address, or pasting Drive's share link. The link is checked before you are given it. It follows the file, so changing the file changes what the link opens, usually within a few minutes.</li>
+        </ul>
+        <p>The <b>Test Input</b> and any text data files can go with the program. A file on GitHub or Drive must be public to be shared, so anyone can read it: leave out names, passwords and anything else private. Many school Google accounts do not allow a file to be shared with “Anyone with the link”.</p>
+        <p>Opening a shared program never touches your own. It is kept separately in this browser with whatever you change in it, so opening the same link again carries on where you left off. <b>Start again</b> goes back to the shared version, and <b>My own programs</b> returns to yours. A shared program never runs by itself. A program shared from Google Drive is fetched through this site, because Drive does not let other sites read its files directly; it is not kept beyond a minute.</p>
+
         <h2 id="languages">Notes for each language</h2>
         <table>
           <thead><tr><th>Language</th><th>Engine</th><th>Reading input</th><th>Good to know</th></tr></thead>
@@ -90,6 +101,8 @@
         <p>The editor on this site is one ES module, <code>multicoder.js</code>, with a stylesheet and a worker script per language family. Another site can drop it into any element. Nothing needs installing on that site's server: no build step, and no special response headers (it does not need cross-origin isolation).</p>
         <p><a class="help-download" href="./downloads/multicoder-embed.zip" download>Download the embed bundle (.zip)</a></p>
         <p>The bundle holds <code>multicoder.js</code>, <code>multicoder.css</code>, an <code>assets/</code> folder of worker scripts (keep it beside <code>multicoder.js</code>), an example page and the licence notices. The language runtimes themselves (about 130 MB, each loaded only when its language is first used) are not in the zip: the editor loads them from this site, or from your own copy.</p>
+
+        <p>To show one program on a page, the simplest way is <b>Share → Embed code</b> in the editor: it gives a single <code>&lt;iframe&gt;</code> (see <a href="#sharing">Sharing a program</a>). The bundle below is for a site that wants to control the editor itself.</p>
 
         <h3>Quickest: load it from this site</h3>
         <pre><code>&lt;link rel="stylesheet" href="<span data-site></span>embed/multicoder.css"&gt;

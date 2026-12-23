@@ -92,7 +92,8 @@ function settingsMenu(): HTMLElement {
   return wrap;
 }
 
-export function header(page: 'ide' | 'help'): HTMLElement {
+/** `action` is a button for the page itself (the editor's Share), put before the links. */
+export function header(page: 'ide' | 'help', action?: HTMLElement): HTMLElement {
   const themeBtn = h('button', { class: 'site-theme', title: 'Switch between light and dark', 'aria-label': 'Switch between light and dark' });
   const label = () => (themeBtn.textContent = document.documentElement.dataset.theme === 'dark' ? '☀' : '☾');
   label();
@@ -109,6 +110,7 @@ export function header(page: 'ide' | 'help'): HTMLElement {
     ),
     h('span', { class: 'site-tagline' }, 'Python · JavaScript · Java · C++ · C# · VB, running in your browser'),
     h('nav', { class: 'site-nav' },
+      action,
       h('a', { href: './', 'aria-current': page === 'ide' ? 'page' : null }, 'Editor'),
       h('a', { href: './help.html', 'aria-current': page === 'help' ? 'page' : null }, 'Help & embedding'),
       settingsMenu(),

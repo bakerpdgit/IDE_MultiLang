@@ -31,8 +31,10 @@ CodeMirror closes brackets as you type.
   `python/tk/` holds tkinter and turtle for the Python worker.
   `common.ts` has the shared `Output` (batched, capped) and `InputQueue`.
 - `src/site/`: the standalone site's header, theme, and the Help page (`help.html` is static HTML).
+  `share/` is the Share pop-up and opening share links (see *Sharing*).
 - `runtime/`: the C# runner for .NET (Roslyn host), ported from dotnetcoder.
 - `functions/runtimes/wasm-clang/[name].ts`: Cloudflare Pages Function serving clang and lld.
+- `functions/api/drive/[id].ts`: Pages Function fetching one public Google Drive file by id.
 
 ## Runtimes: where each comes from
 
@@ -190,6 +192,26 @@ bundle. The secrets are `CLOUDFLARE_API_TOKEN` (Cloudflare Pages: Edit) and `CLO
   trace step, cleared by the next run. The status line keeps a "(see errors)" link outside its
   ellipsis. The errors pane must not have the `.mlide-output` class (e2e locates the output by it).
 - The editor is read-only in trace mode; Exit / Esc / ✕ / a new run / `setCode` leave it.
+
+### Sharing (`src/site/share/`)
+- `links.ts` is the format, with no DOM or network: `#code=<deflated JSON, base64url>` holds the
+  program; `?lang=&gist=user/id/file`, `?lang=&github=owner/repo/branch/path` and
+  `?lang=&drive=id&name=` name a hosted file, with `#with=` for its Test Input and data files; `?embed`
+  hides the header, for an iframe. Links already handed out must keep working. A program goes in the
+  fragment, so no server sees it. Limits: 8,000 characters for a link, 50,000 for embed code.
+- **A shared program has a storage namespace of its own** (`shareId`, passed as `problemId`), written
+  to IndexedDB *before* `mountIDE` (`open.ts`), so it never touches the visitor's `solo` work.
+  `<id>:shared` holds the version their copy came from: an unchanged copy follows the hosted file, a
+  changed one is kept and the new version offered. Anything that resets it must write the store at
+  once: the editor's own save is 600 ms late.
+- Opening a hosted link fetches the raw file only, never GitHub's API (about 60 requests an hour per
+  network, which a class shares). Only the wizard lists gists, repositories and folders.
+- The wizard's last step calls the same `fetchSource` as opening a link, so a private file is found
+  by the sharer and not by the class.
+- Drive answers a private file with a redirect to a sign-in page and a 200; the function goes by
+  `Content-Disposition`, which only a real download has. It takes an id, never an address, so it is
+  not an open proxy. The dev and preview servers run the same function (`vite.config.ts`).
+- `test/share.test.ts`, `e2e/share.spec.ts` (GitHub and Drive played through `page.route`).
 
 ### Autocomplete (`src/ide/complete/`)
 - One completion extension per language (`completionFor`, in the editor's `complete` Compartment),
