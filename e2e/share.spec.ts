@@ -7,7 +7,6 @@ const ID = 'e4c49b98b24772a9ec13b4ad350d1b4c';
 const DRIVE = '1AbC_def-GHIJKLMNOP';
 const share = (page: Page) => page.getByRole('dialog');
 const code = (page: Page) => page.evaluate(() => (window as unknown as { multicoder: { getCode(): string } }).multicoder.getCode());
-const input = (page: Page) => page.getByRole('textbox', { name: 'Test Input' });
 
 async function openDialog(page: Page) {
   await page.getByRole('button', { name: 'Share', exact: true }).click();
@@ -46,7 +45,7 @@ async function student(browser: Browser, link: string, files: Record<string, str
   const page = await (await browser.newContext()).newPage();
   await hosts(page, files);
   await page.goto(link);
-  await page.waitForFunction(() => 'multicoder' in window);
+  await expect.poll(() => page.evaluate(() => (window.history.state as { program?: string } | null)?.program ?? '')).not.toBe('');
   return page;
 }
 
@@ -62,7 +61,6 @@ test('a link with the program inside opens it for someone else, input and files 
 
   const other = await student(browser, link);
   await expect(other.getByRole('combobox', { name: 'Language' })).toHaveValue('javascript');
-  await expect(other.locator('.shared-bar')).toContainText('JavaScript');
   expect(await runAndWait(other)).toContain('from file typed');
   expect(errors).toEqual([]);
 });
@@ -79,48 +77,50 @@ test('a program too long for a link greys the option out and says why; embed cod
   await expect(share(page).getByRole('button', { name: /Embed code/ })).toBeEnabled();
 });
 
-test("a shared program leaves the visitor's own alone and keeps their changes", async ({ page }) => {
+test('a share link adds to the history: changes are kept, and the link again gives a fresh copy', async ({ page }) => {
   await openFresh(page);
   await setCode(page, 'python', 'print("mine")\n');
   await page.waitForTimeout(900); // saved as typed, after 600 ms
+  await page.getByRole('button', { name: 'History' }).click();
+  const rows = page.locator('.mlide-history-open');
   const files: Record<string, string> = { [`/ann/${ID}/raw/hello.py`]: 'print("one")\n' };
   await hosts(page, files);
   const link = `/?lang=python&gist=ann/${ID}/hello.py`;
-  const ready = () => page.waitForFunction(() => 'multicoder' in window);
+  const text = page.locator('.cm-content');
   await page.goto(link);
-  await ready();
-  await expect(page.locator('.cm-content')).toContainText('one');
+  await expect(text).toContainText('one');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first()).toContainText('Shared: hello.py from a GitHub gist');
 
-  // Unchanged, it follows the gist.
+  // Unchanged, following the link again brings it up to date rather than repeating it.
   files[`/ann/${ID}/raw/hello.py`] = 'print("two")\n';
-  await page.reload();
-  await ready();
-  await expect(page.locator('.cm-content')).toContainText('two');
+  await page.goto('/');
+  await page.goto(link);
+  await expect(text).toContainText('two');
+  await expect(rows).toHaveCount(2);
 
-  // Changed, it is kept, and the newer version offered.
-  await setCode(page, 'python', 'print("my answer")\n', '7');
+  // Changed, a reload comes back to it, and the link again adds a new one.
+  await page.evaluate(() => (window as unknown as { multicoder: { setCode(c: string): void } }).multicoder.setCode('print("my answer")\n'));
   await page.waitForTimeout(900);
-  files[`/ann/${ID}/raw/hello.py`] = 'print("three")\n';
   await page.reload();
-  await ready();
-  await expect(page.locator('.cm-content')).toContainText('my answer');
-  await expect(input(page)).toHaveValue('7');
-  await page.getByRole('button', { name: 'Get the new version' }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Start again' }).click();
-  await expect(page.locator('.cm-content')).toContainText('three');
-  await expect(page.locator('.shared-bar')).not.toContainText('has changed');
+  await expect(text).toContainText('my answer');
+  await page.goto('/');
+  await expect(text).toContainText('my answer');
+  await page.goto(link);
+  await expect(text).toContainText('two');
+  await expect(rows).toHaveCount(3);
+  await rows.filter({ hasText: 'my answer' }).click();
+  await expect(text).toContainText('my answer');
+  await expect(page).toHaveURL(/\/$/); // so a reload stays here
 
-  // Gone from GitHub: last time's copy still opens.
+  // Gone from GitHub.
   delete files[`/ann/${ID}/raw/hello.py`];
-  await page.reload();
-  await ready();
-  await expect(page.locator('.shared-bar')).toContainText('copy from last time');
-  await expect(page.locator('.cm-content')).toContainText('three');
-
-  await page.getByRole('link', { name: 'My own programs' }).click();
-  await ready();
-  await expect(page.locator('.cm-content')).toContainText('mine');
-  expect(await code(page)).toBe('print("mine")\n');
+  await page.goto(link);
+  await expect(page.getByRole('alert')).toContainText('no such file');
+  await expect(text).toContainText('my answer');
+  await rows.filter({ hasText: 'mine' }).click();
+  await expect(text).toContainText('mine');
+  await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
 test('GitHub Gist: from a username to a link', async ({ page, browser }) => {
@@ -146,7 +146,6 @@ test('GitHub Gist: from a username to a link', async ({ page, browser }) => {
   expect(link).toContain(`?lang=python&gist=ann/${ID}/hello.py`);
   const other = await student(browser, link, files);
   await expect(other.getByRole('combobox', { name: 'Language' })).toHaveValue('python');
-  await expect(other.locator('.shared-bar')).toContainText('hello.py from a GitHub gist');
   expect(await code(other)).toBe('print("gist")\n');
   expect(errors).toEqual([]);
 });
@@ -237,6 +236,5 @@ test('a damaged link says so and leaves a working editor; a link pasted into an 
   await expect(page.getByRole('alert')).toContainText('could not be opened');
   await page.waitForFunction(() => 'multicoder' in window);
   await page.evaluate((l) => (location.href = l), link);
-  await expect(page.locator('.shared-bar')).toContainText('Visual Basic');
   await expect(page.locator('.cm-content')).toContainText('shared');
 });

@@ -180,6 +180,7 @@ function completeWordOnly(view: EditorView): boolean {
 
 export class CodeEditor {
   readonly view: EditorView;
+  private setup = new Compartment();
   private lang = new Compartment();
   private indent = new Compartment();
   private readOnly = new Compartment();
@@ -198,7 +199,7 @@ export class CodeEditor {
           // Ahead of the snippet keymap's Tab, so a word can be completed inside a template's field.
           Prec.highest(keymap.of([{ key: 'Tab', run: completeWordOnly }])),
           breakpointGutter,
-          basicSetup,
+          this.setup.of(basicSetup),
           keymap.of([
             { key: 'Mod-Enter', run: () => (opts.onRun(), true) },
             { key: 'F5', run: () => (opts.onRun(), true), preventDefault: true },
@@ -237,6 +238,14 @@ export class CodeEditor {
   set code(text: string) {
     this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: text }, effects: [setTraceLine.of(null), breakpointEffect.of({ lines: [] })] });
     this.view.dispatch(setDiagnostics(this.view.state, []));
+  }
+
+  /** Another program's code: undo must not bring back the one that was here. */
+  open(text: string): void {
+    this.code = text;
+    // Taking the undo history out and putting it back is what empties it.
+    this.view.dispatch({ effects: this.setup.reconfigure([]) });
+    this.view.dispatch({ effects: this.setup.reconfigure(basicSetup) });
   }
 
   /** Lines with a breakpoint, in order. */

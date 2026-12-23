@@ -1008,6 +1008,124 @@
   color: var(--mlide-text);
 }
 
+/* ── history ── */
+.mlide-btn-icon {
+  padding: 6px 8px;
+}
+.mlide-btn-icon[aria-expanded='true'] {
+  border-color: var(--mlide-accent);
+  color: var(--mlide-accent);
+}
+.mlide-history {
+  width: 260px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--mlide-panel);
+  border: 1px solid var(--mlide-border);
+  border-radius: var(--mlide-radius);
+  overflow: hidden;
+}
+.mlide-history[hidden] {
+  display: none;
+}
+.mlide-history-keep {
+  font: inherit;
+  color: var(--mlide-text);
+  background: var(--mlide-panel);
+  border: 1px solid var(--mlide-border);
+  border-radius: 5px;
+}
+.mlide-history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  flex: 1;
+}
+.mlide-history-item {
+  display: flex;
+  align-items: center;
+  padding-right: 6px;
+  border-bottom: 1px solid var(--mlide-border);
+}
+.mlide-history-on {
+  background: var(--mlide-selection);
+}
+.mlide-history-open {
+  font: inherit;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 4px 6px 8px;
+  border: none;
+  background: none;
+  color: var(--mlide-text);
+  text-align: left;
+}
+button.mlide-history-open:not(:disabled) {
+  cursor: pointer;
+}
+button.mlide-history-open:hover:not(:disabled) {
+  background: var(--mlide-active-line);
+}
+button.mlide-history-open:focus-visible {
+  outline: 2px solid var(--mlide-accent);
+  outline-offset: -2px;
+}
+.mlide-history-text {
+  flex: 1;
+  min-width: 0;
+}
+.mlide-history-text > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mlide-history-time {
+  font-weight: 600;
+  font-size: 13px;
+}
+.mlide-history-shared {
+  font-size: 12px;
+}
+.mlide-history-line {
+  font: 12px/1.4 var(--mlide-mono);
+  color: var(--mlide-muted);
+}
+.mlide-lang {
+  flex: none;
+  width: 34px;
+  padding: 5px 0;
+  border-radius: 6px;
+  text-align: center;
+  font: 700 11.5px var(--mlide-mono);
+  color: #fff;
+}
+.mlide-lang-python {
+  background: #2f6594;
+}
+.mlide-lang-javascript {
+  background: #f0d43a;
+  color: #222;
+}
+.mlide-lang-java {
+  background: #b5481a;
+}
+.mlide-lang-cpp {
+  background: #1f4e8c;
+}
+.mlide-lang-csharp {
+  background: #6b3fa0;
+}
+.mlide-lang-vb {
+  background: #0f7285;
+}
+
 /* ── dialogs ── */
 .mlide-dialog {
   font: 14px/1.4 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
@@ -1020,6 +1138,10 @@
 }
 .mlide-dialog::backdrop {
   background: rgba(10, 15, 25, 0.4);
+}
+.mlide-dialog p {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
 }
 .mlide-dialog h3 {
   margin: 0 0 10px;
@@ -1078,6 +1200,10 @@
   .mlide-files {
     width: auto;
     max-height: 45vh;
+  }
+  .mlide-history {
+    width: auto;
+    max-height: 32vh;
   }
   .mlide-tk {
     min-height: 260px;

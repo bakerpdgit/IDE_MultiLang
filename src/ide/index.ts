@@ -5,7 +5,7 @@
 import './ide.css';
 import { h, toggle } from './dom';
 import { CodeEditor } from './editor';
-import { FileSet, isText } from './files';
+import { FileSet, isText, type DataFile, type KeptFile } from './files';
 import { FilesPanel } from './filesPanel';
 import { DEFAULT_INPUT, LANGUAGES, WORKERS, language, type Language } from './languages';
 import { OutputPane } from './output';
@@ -21,8 +21,32 @@ import { TraceView } from './trace/view';
 import { TkPane } from './tk/pane';
 import { completionFor } from './complete';
 import { JediClient } from './complete/jedi';
+import { confirmDialog } from './dialog';
+import { HistoryPanel } from './history/panel';
+import { ProgramHistory, type Program } from './history/store';
 
 export type { LangId } from './runner/protocol';
+
+/** A program from elsewhere (a share link), to be added to the history. */
+export interface SharedProgram {
+  language: LangId;
+  code: string;
+  input?: string;
+  files?: { name: string; data: Uint8Array }[];
+  /** The same for the same link, so an untouched copy is brought up to date rather than repeated. */
+  key: string;
+  /** What the History panel calls it: "main.py from a GitHub gist". */
+  what: string;
+}
+
+export interface HistoryOptions {
+  /** Open this program from the history, if it is still there. */
+  openId?: string;
+  /** Otherwise fetch this one, add it and open it. If it rejects, the last program opens as usual. */
+  shared?: () => Promise<SharedProgram>;
+  /** A program is on screen: its id in the history, or null for a new one not in it yet. */
+  onOpen?: (id: string | null) => void;
+}
 
 export interface IdeOptions {
   /** Storage namespace: work is saved per problem. Default "solo". */
@@ -58,6 +82,11 @@ export interface IdeOptions {
   autocomplete?: boolean;
   /** Turn features off for a simpler embed. */
   features?: { files?: boolean; trace?: boolean };
+  /**
+   * Keep a history of recent programs, with a New button and a History panel (default false: one
+   * program per language). It needs `persist`.
+   */
+  history?: boolean | HistoryOptions;
   /**
    * Whether the output pane shows each input line as the program reads it (the Echo input switch).
    * Set, it overrides the user's saved choice when the IDE loads. Display only: `stdout` never holds echoes.
@@ -111,6 +140,8 @@ export interface IdeHandle {
   setBreakpoints(lines: number[]): void;
   /** End Post-Run Trace Mode, back to editing. */
   exitTrace(): void;
+  /** Start a new program in the current language (needs the `history` option). */
+  newProgram(): Promise<void>;
   /** Switch suggestions on or off, at once. */
   setAutocomplete(on: boolean): void;
   destroy(): void;
@@ -176,6 +207,33 @@ class Ide {
   private media = window.matchMedia('(prefers-color-scheme: dark)');
   private themeChoice: 'light' | 'dark' | 'auto';
   private restored: Promise<void> = Promise.resolve();
+  /** The saved program is in the editor: until then there is nothing of the user's to save. */
+  private loaded = false;
+  private history: ProgramHistory | null = null;
+  private historyOpts: HistoryOptions | null;
+  private historyPanel = new HistoryPanel();
+  private historyBtn: HTMLButtonElement;
+  private newBtn: HTMLButtonElement;
+  /** The program on screen, when there is a history. */
+  private entry = {
+    id: '',
+    /** It is in the history (a new program goes in once it is changed). */
+    stored: false,
+    /** Made with New and not changed yet: choosing a language changes it, rather than going to another program. */
+    fresh: false,
+    shared: undefined as { key: string; what: string } | undefined,
+    untouched: false,
+    time: 0,
+    /** As last stored. */
+    code: '',
+    input: '',
+    breakpoints: '',
+    filesChanged: false,
+    /** Changed since it last ran: running it then brings it to the top. */
+    changed: false,
+  };
+  /** Each program's data files for this session, kept or not, once it has been left. */
+  private sessionFiles = new Map<string, DataFile[]>();
   /** The last status a worker reported (loading, or why it failed), so ready can clear just that. */
   private workerStatus = '';
   private autocomplete: boolean;
@@ -188,7 +246,8 @@ class Ide {
   ) {
     this.persist = opts.persist !== false;
     this.k = keys(opts.problemId || 'solo');
-    this.store = this.persist ? openStore() : Promise.resolve({ get: async () => undefined, set: async () => {}, del: async () => {} });
+    this.store = this.persist ? openStore() : Promise.resolve({ get: async () => undefined, set: async () => {}, del: async () => {}, update: async (_k, fn) => fn(undefined) });
+    this.historyOpts = !opts.history || !this.persist ? null : opts.history === true ? {} : opts.history;
     this.langs = opts.languages?.length ? LANGUAGES.filter((l) => opts.languages!.includes(l.id)) : LANGUAGES;
     if (!this.langs.length) this.langs = LANGUAGES;
     this.lang = language(opts.language && this.langs.some((l) => l.id === opts.language) ? opts.language : this.langs[0]!.id);
@@ -219,6 +278,13 @@ class Ide {
     this.echoSwitch = toggle('Echo input', 'Show each line the program reads, as if it had been typed', (on) => void this.saveSetting(SETTINGS.echo, on));
     this.echoSwitch.input.checked = opts.echo ?? true;
 
+    this.historyBtn = h('button', { class: 'mlide-btn mlide-btn-icon', title: 'History: your recent programs', 'aria-label': 'History', 'aria-expanded': 'false', onclick: () => this.showHistory(this.historyPanel.el.hidden === true) }, icon('M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3.5 2'));
+    this.newBtn = h('button', { class: 'mlide-btn mlide-btn-icon', title: 'New program (this one stays in the history)', 'aria-label': 'New program', onclick: () => void this.newProgram() }, icon('M14 3H6v18h12V7zM14 3v4h4M12 11v6M9 14h6'));
+    this.historyPanel.el.hidden = true;
+    this.historyPanel.onOpen = (id) => void this.openItem(id);
+    this.historyPanel.onDelete = (id) => void this.deleteItem(id);
+    this.historyPanel.onKeep = (n) => void this.setKeep(n);
+
     // ── editor and files ──
     const editorBox = h('div', { class: 'mlide-editor' });
     this.editor = new CodeEditor(editorBox, { onRun: () => void this.run(), onStop: () => this.stop() });
@@ -239,7 +305,12 @@ class Ide {
       this.filesPanel.render();
       this.sendModulesToJedi();
     };
-    this.files.onKeptChange = (kept) => void this.store.then((s) => s.set(this.k.files, kept));
+    this.files.onKeptChange = (kept) => {
+      if (this.historyOpts) {
+        this.entry.filesChanged = true;
+        this.scheduleSave();
+      } else void this.store.then((s) => s.set(this.k.files, kept));
+    };
 
     // ── input and output ──
     this.input = h('textarea', { class: 'mlide-input-box', spellcheck: 'false', 'aria-label': 'Test Input', placeholder: 'Each line is one line of input for the program' });
@@ -264,11 +335,12 @@ class Ide {
     const features = opts.features ?? {};
     const splitter = h('div', { class: 'mlide-splitter', role: 'separator', 'aria-orientation': 'horizontal', 'aria-label': 'Resize the editor', tabindex: '0' });
     this.tkPane.onEvents = (events) => this.host.tell({ type: 'tk-events', events });
-    const main = h('div', { class: 'mlide-main' }, editorBox, this.tkPane.el, this.filesPanel.el);
+    const main = h('div', { class: 'mlide-main' }, this.historyOpts ? this.historyPanel.el : null, editorBox, this.tkPane.el, this.filesPanel.el);
     this.root = h(
       'div',
       { class: 'mlide' },
       h('div', { class: 'mlide-toolbar' },
+        ...(this.historyOpts ? [this.historyBtn, this.newBtn] : []),
         this.select, this.runBtn, this.stopBtn, this.status,
         h('span', { class: 'mlide-spacer' }),
         features.trace === false ? null : this.traceSwitch.el,
@@ -296,6 +368,7 @@ class Ide {
     target.replaceChildren(this.root);
     this.makeSplitter(splitter, main);
 
+    document.addEventListener('visibilitychange', this.visibility);
     this.themeChoice = opts.theme ?? 'auto';
     this.media.addEventListener('change', this.applyTheme);
     this.applyTheme();
@@ -333,13 +406,14 @@ class Ide {
       getBreakpoints: () => this.editor.breakpoints,
       setBreakpoints: (lines) => this.editor.setBreakpoints(lines),
       exitTrace: () => this.exitTrace(),
+      newProgram: () => this.newProgram(),
       setAutocomplete: (on) => {
         this.autocomplete = on;
         this.applyCompletion();
       },
       destroy: () => this.destroy(),
     };
-    this.restored = this.restore();
+    this.restored = this.restore().then(() => void (this.loaded = true));
   }
 
   // ── state ──
@@ -358,27 +432,34 @@ class Ide {
     ]);
     if (typeof outShare === 'number') this.setOutputShare(outShare);
     if (toolbarAt && typeof toolbarAt.x === 'number' && typeof toolbarAt.y === 'number') this.toolbar.setPosition(toolbarAt);
-    if (!this.opts.language && savedLang && this.langs.some((l) => l.id === savedLang)) this.lang = language(savedLang);
-    this.select.value = this.lang.id;
-    this.input.value = this.opts.input ?? savedInput ?? DEFAULT_INPUT;
-    if (kept?.length) this.files.load(kept);
+    this.traceSwitch.input.checked = !!traceOn;
+    if (echoOn !== undefined && this.opts.echo === undefined) this.echoSwitch.input.checked = echoOn;
     if (filesOn && this.opts.features?.files !== false) {
       this.filesSwitch.input.checked = true;
       this.showFiles(true);
     }
-    this.traceSwitch.input.checked = !!traceOn;
-    if (echoOn !== undefined && this.opts.echo === undefined) this.echoSwitch.input.checked = echoOn;
+    if (this.historyOpts) return this.restoreHistory(s, this.historyOpts);
+    if (!this.opts.language && savedLang && this.langs.some((l) => l.id === savedLang)) this.lang = language(savedLang);
+    this.select.value = this.lang.id;
+    this.input.value = this.opts.input ?? savedInput ?? DEFAULT_INPUT;
+    if (kept?.length) this.files.load(kept);
     await this.loadCode(this.lang);
   }
 
   private async loadCode(lang: Language) {
     const s = await this.store;
     const [saved, bps] = await Promise.all([s.get<string>(this.k.code(lang.id)), s.get<number[]>(this.k.breakpoints(lang.id))]);
+    this.fillEditor(lang, saved ?? this.starter(lang), saved !== undefined && Array.isArray(bps) ? bps : []);
+  }
+
+  private starter = (lang: Language) => this.opts.starterCode?.[lang.id] ?? lang.starter;
+
+  private fillEditor(lang: Language, code: string, breakpoints: number[]) {
     this.editor.setLanguage(lang);
     this.applyCompletion();
     this.restoringBreakpoints = true;
-    this.editor.code = saved ?? this.opts.starterCode?.[lang.id] ?? lang.starter;
-    if (saved !== undefined && Array.isArray(bps)) this.editor.setBreakpoints(bps);
+    this.editor.open(code);
+    this.editor.setBreakpoints(breakpoints);
     this.restoringBreakpoints = false;
     this.updateTraceAvailability();
     this.host.prewarm(lang.family);
@@ -389,18 +470,190 @@ class Ide {
   private async switchLanguage(lang: Language) {
     await this.restored;
     if (lang.id === this.lang.id) return;
+    if (this.history) return this.switchInHistory(lang);
     if (this.host.running) this.stop();
     await this.saveNow();
     this.lang = lang;
     this.select.value = lang.id;
-    this.output.clear();
-    this.clearErrors();
-    this.tkPane.reset();
-    this.clearTrace();
+    this.clearRun();
     void this.store.then((s) => s.set(this.k.lang, lang.id));
     await this.loadCode(lang);
     this.opts.onChange?.({ language: lang.id, code: this.editor.code });
   }
+
+  /** Nothing left on screen of the last run. */
+  private clearRun() {
+    this.output.clear();
+    this.clearErrors();
+    this.tkPane.reset();
+    this.clearTrace();
+  }
+
+  // ── the history ──
+
+  private currentKey = () => `${this.opts.problemId || 'solo'}:history:current`;
+
+  private async restoreHistory(s: Store, o: HistoryOptions) {
+    const history = new ProgramHistory(s, this.opts.problemId || 'solo');
+    const [current, panel] = await Promise.all([s.get<{ id: string | null; lang: LangId }>(this.currentKey()), s.get<boolean>(SETTINGS.historyPanel), history.load(this.langs.map((l) => [l.id, this.starter(l)]))]);
+    this.history = history;
+    if (panel) this.showHistory(true);
+    if (o.openId && (await this.openItem(o.openId))) return;
+    if (o.shared) {
+      this.setStatus('Opening the shared program…', 'busy');
+      this.setRunning(true);
+      this.stopBtn.disabled = true;
+      this.editor.setReadOnly(true);
+      const p = await o.shared().catch(() => null);
+      this.setRunning(false);
+      this.editor.setReadOnly(false);
+      this.setStatus('', '');
+      if (p && this.langs.some((l) => l.id === p.language)) return this.openShared(history, p);
+    }
+    if (current?.id && (await this.openItem(current.id))) return;
+    const offered = (id?: string) => this.langs.some((l) => l.id === id);
+    const lang = this.opts.language ?? (offered(current?.lang) ? current!.lang : undefined);
+    const last = current && !current.id ? undefined : lang ? history.latest(lang) : [...history.items].sort((a, b) => b.used - a.used).find((x) => offered(x.lang));
+    if (last && (await this.openItem(last.id))) return;
+    this.showNew(language(lang ?? this.lang.id), { input: this.opts.input ?? DEFAULT_INPUT, files: [] }, false);
+  }
+
+  /** Puts a program on screen, in place of the one there (which the caller has saved). */
+  private showProgram(lang: Language, id: string, p: Program, files: DataFile[], how: Partial<Ide['entry']>) {
+    if (this.host.running) this.stop();
+    this.sessionFiles.set(this.entry.id, this.files.files);
+    this.lang = lang;
+    this.select.value = lang.id;
+    this.clearRun();
+    this.input.value = p.input;
+    this.files.replace(files);
+    this.fillEditor(lang, p.code, p.breakpoints);
+    this.entry = { id, stored: false, fresh: false, shared: undefined, untouched: false, time: 0, changed: false, ...how, code: this.editor.code, input: this.input.value, breakpoints: this.editor.breakpoints.join(), filesChanged: false };
+    const stored = this.entry.stored ? id : null;
+    void this.store.then((s) => s.set(this.currentKey(), { id: stored, lang: lang.id }));
+    this.renderHistory();
+    this.historyOpts?.onOpen?.(stored);
+    if (this.loaded) this.opts.onChange?.({ language: lang.id, code: this.editor.code });
+  }
+
+  private showNew(lang: Language, carry: { input: string; files: DataFile[] }, fresh: boolean) {
+    this.showProgram(lang, ProgramHistory.newId(), { code: this.starter(lang), input: carry.input, files: [], breakpoints: [] }, carry.files, { fresh });
+  }
+
+  /** Opens a program from the history; false if it has gone (another tab may have dropped it). */
+  private async openItem(id: string): Promise<boolean> {
+    if (id === this.entry.id) return true;
+    const item = this.history?.find(id);
+    const p = item && this.langs.some((l) => l.id === item.lang) ? await this.history!.read(id) : undefined;
+    if (!item || !p) {
+      await this.history?.refresh();
+      this.renderHistory();
+      return false;
+    }
+    this.leave();
+    this.showProgram(language(item.lang), id, p, this.sessionFiles.get(id) ?? asFiles(p.files), { stored: true, shared: item.shared, untouched: !!item.untouched, time: item.time });
+    void this.history!.touch(id);
+    return true;
+  }
+
+  /** Saves the program on screen before another takes its place. */
+  private leave() {
+    if (!this.loaded) return;
+    this.filesPanel.saveOpen();
+    void this.saveNow();
+  }
+
+  private async openShared(history: ProgramHistory, p: SharedProgram) {
+    const again = history.items.find((x) => x.untouched && x.shared?.key === p.key && x.lang === p.language);
+    const item = { id: again?.id ?? ProgramHistory.newId(), lang: p.language, time: Date.now(), shared: { key: p.key, what: p.what }, untouched: true };
+    const program: Program = { code: p.code, input: p.input ?? '', files: p.files ?? [], breakpoints: [] };
+    await history.save(item, program);
+    this.showProgram(language(p.language), item.id, program, asFiles(program.files), { ...item, stored: true });
+  }
+
+  private async newProgram() {
+    await this.restored;
+    if (!this.history) return;
+    this.leave();
+    this.showNew(this.lang, { input: this.opts.input ?? DEFAULT_INPUT, files: [] }, true);
+    this.editor.focus();
+  }
+
+  /** The program last used in that language, or a first one, with the same Test Input and files. */
+  private async switchInHistory(lang: Language) {
+    this.filesPanel.saveOpen();
+    const fresh = this.entry.fresh && !this.unsaved();
+    const last = fresh ? undefined : this.history!.latest(lang.id);
+    if (last && (await this.openItem(last.id))) return;
+    this.leave();
+    this.showNew(lang, { input: this.input.value, files: [...this.files.files] }, fresh);
+  }
+
+  private async deleteItem(id: string) {
+    const item = this.history?.find(id);
+    if (!item || !(await confirmDialog(this.root, 'Delete this program?', `${item.preview}\n\nThis cannot be undone.`, 'Delete'))) return;
+    if (id === this.entry.id) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = 0;
+      this.showNew(this.lang, { input: this.opts.input ?? DEFAULT_INPUT, files: [] }, true);
+    }
+    this.sessionFiles.delete(id);
+    await this.history!.remove(id);
+    this.renderHistory();
+  }
+
+  private async setKeep(n: number) {
+    await this.history!.refresh();
+    const over = this.history!.items.length - n;
+    if (over <= 0 || (await confirmDialog(this.root, `Keep only the last ${n}?`, `The oldest ${over === 1 ? 'program' : `${over} programs`} will be deleted now. This cannot be undone.`, 'Delete'))) await this.history!.setKeep(n, this.entry.id);
+    this.renderHistory();
+  }
+
+  private renderHistory() {
+    if (this.history) this.historyPanel.render(this.history.items, this.entry.id, this.history.keep, this.entry.stored ? null : this.lang.id);
+  }
+
+  private showHistory(on: boolean) {
+    this.historyPanel.el.hidden = !on;
+    this.historyBtn.setAttribute('aria-expanded', String(on));
+    void this.saveSetting(SETTINGS.historyPanel, on);
+    if (on) void this.history?.refresh().then(() => this.renderHistory());
+  }
+
+  /** The program, input or kept files differ from what is stored. */
+  private unsaved = () => this.editor.code !== this.entry.code || this.input.value !== this.entry.input || this.entry.filesChanged;
+
+  /** Everything is read before the first await: another program may be on screen after it. */
+  private async saveToHistory(ran: boolean) {
+    const e = this.entry;
+    const touched = this.unsaved();
+    const breakpoints = this.editor.breakpoints;
+    if (touched) {
+      e.changed = true;
+      e.untouched = false;
+      e.fresh = false;
+    }
+    const up = touched || (ran && e.changed);
+    if (!up && !(e.stored && breakpoints.join() !== e.breakpoints)) return;
+    if (up) e.time = Date.now();
+    if (ran) e.changed = false;
+    const added = !e.stored;
+    Object.assign(e, { stored: true, code: this.editor.code, input: this.input.value, breakpoints: breakpoints.join(), filesChanged: false });
+    const lang = this.lang.id;
+    if (added) {
+      void this.store.then((s) => s.set(this.currentKey(), { id: e.id, lang }));
+      this.historyOpts?.onOpen?.(e.id);
+    }
+    await this.history!.save({ id: e.id, lang, time: e.time, shared: e.shared, untouched: e.untouched }, { code: e.code, input: e.input, files: this.files.kept(), breakpoints });
+    if (added || ran) this.renderHistory();
+  }
+
+  /** The page is being hidden, perhaps for good: save now. Shown again: another tab may have added a program. */
+  private visibility = () => {
+    if (document.hidden) {
+      if (this.saveTimer) void this.saveNow();
+    } else if (this.history && !this.historyPanel.el.hidden) void this.history.refresh().then(() => this.renderHistory());
+  };
 
   /** The current language's suggestions (or none), and Jedi running only while Python wants it. */
   private applyCompletion() {
@@ -427,7 +680,8 @@ class Ide {
   /** A breakpoint was added, removed or moved: keep them, and setting one switches Trace on. */
   private breakpointsChanged(lines: number[]) {
     if (this.restoringBreakpoints) return;
-    void this.store.then((s) => s.set(this.k.breakpoints(this.lang.id), lines));
+    if (this.history) this.scheduleSave();
+    else void this.store.then((s) => s.set(this.k.breakpoints(this.lang.id), lines));
     if (lines.length && this.lang.trace && this.opts.features?.trace !== false && !this.traceSwitch.input.checked) {
       this.traceSwitch.input.checked = true;
       void this.saveSetting(SETTINGS.trace, true);
@@ -441,8 +695,14 @@ class Ide {
     this.saveTimer = window.setTimeout(() => void this.saveNow(), 600);
   }
 
-  private async saveNow() {
+  /** `ran`: because the program is being run. */
+  private async saveNow(ran = false) {
     clearTimeout(this.saveTimer);
+    this.saveTimer = 0;
+    if (this.history) {
+      if (this.loaded) await this.saveToHistory(ran);
+      return;
+    }
     const s = await this.store;
     await Promise.all([s.set(this.k.code(this.lang.id), this.editor.code), s.set(this.k.input, this.input.value)]);
   }
@@ -462,7 +722,7 @@ class Ide {
   private async doRun(): Promise<RunResult> {
     const lang = this.lang;
     this.filesPanel.saveOpen();
-    void this.saveNow();
+    void this.saveNow(true);
     this.output.clear();
     this.clearErrors();
     this.clearTrace();
@@ -621,6 +881,8 @@ class Ide {
     this.stopBtn.disabled = !on;
     this.select.disabled = on;
     this.filesPanel.setLocked(on);
+    this.historyPanel.setLocked(on);
+    this.newBtn.disabled = on;
     this.root.classList.toggle('mlide-running', on);
   }
 
@@ -766,6 +1028,7 @@ class Ide {
   private destroy() {
     void this.saveNow();
     this.media.removeEventListener('change', this.applyTheme);
+    document.removeEventListener('visibilitychange', this.visibility);
     this.toolbar.destroy();
     this.host.dispose();
     this.jedi.stop();
@@ -774,6 +1037,18 @@ class Ide {
     this.editor.destroy();
     this.root.remove();
   }
+}
+
+const asFiles = (kept: KeptFile[]): DataFile[] => kept.map((f) => ({ name: f.name, data: f.data, keep: true, badge: null }));
+
+/** A line drawing for a button, from one SVG path. */
+function icon(path: string): SVGElement {
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  for (const [k, v] of Object.entries({ viewBox: '0 0 24 24', width: '18', height: '18', fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' })) svg.setAttribute(k, v);
+  svg.append(document.createElementNS(NS, 'path'));
+  svg.firstElementChild!.setAttribute('d', path);
+  return svg;
 }
 
 function flash(btn: HTMLButtonElement, text: string) {

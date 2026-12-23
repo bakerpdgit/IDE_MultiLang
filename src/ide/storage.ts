@@ -13,14 +13,21 @@ export interface Store {
   get<T>(key: string): Promise<T | undefined>;
   set(key: string, value: unknown): Promise<void>;
   del(key: string): Promise<void>;
+  /** Changes a value in one transaction, so that two tabs doing it at once cannot lose each other's. */
+  update<T>(key: string, fn: (now: T | undefined) => T): Promise<T>;
 }
 
-function memoryStore(): Store {
+export function memoryStore(): Store {
   const m = new Map<string, unknown>();
   return {
     get: async <T>(k: string) => m.get(k) as T | undefined,
     set: async (k, v) => void m.set(k, v),
     del: async (k) => void m.delete(k),
+    update: async <T>(k: string, fn: (now: T | undefined) => T) => {
+      const v = fn(m.get(k) as T | undefined);
+      m.set(k, v);
+      return v;
+    },
   };
 }
 
@@ -50,6 +57,17 @@ export function openStore(): Promise<Store> {
         get: <T>(k: string) => tx<T>('readonly', (s) => s.get(k) as IDBRequest<T>).catch(() => undefined),
         set: (k, v) => tx('readwrite', (s) => s.put(v, k)).then(() => undefined, () => undefined),
         del: (k) => tx('readwrite', (s) => s.delete(k)).then(() => undefined, () => undefined),
+        update: <T>(k: string, fn: (now: T | undefined) => T) => {
+          let v: T;
+          return new Promise<void>((res, rej) => {
+            const t = db.transaction(STORE, 'readwrite');
+            const s = t.objectStore(STORE);
+            const r = s.get(k);
+            r.onsuccess = () => s.put((v = fn(r.result as T | undefined)), k);
+            t.oncomplete = () => res();
+            t.onerror = t.onabort = () => rej(t.error);
+          }).then(() => v, () => v ?? fn(undefined));
+        },
       });
     };
   });
@@ -70,6 +88,8 @@ export const SETTINGS = {
   filesPanel: 'ui:filesPanel',
   trace: 'ui:trace',
   echo: 'ui:echo',
+  historyPanel: 'ui:historyPanel',
+  historyKeep: 'ui:historyKeep',
   theme: 'ui:theme',
   traceToolbar: 'ui:traceToolbar',
   /** The output column's share of the width beside a trace (0.15–0.75). */

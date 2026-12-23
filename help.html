@@ -64,7 +64,9 @@
         <p><b>Stop</b> (or <kbd>Shift</kbd>+<kbd>F5</kbd>) always works, even in an endless loop: the program's whole environment is thrown away and a fresh one is started, which takes a second or two. A program that prints more than 400,000 characters or 10,000 lines is stopped the same way, so a runaway loop cannot freeze the page.</p>
 
         <h2 id="saving">What is saved</h2>
-        <p>Your code for each language, the test input, the language last used and any files marked <b>Keep</b> are saved in this browser (not on any server) every time you run and as you type. They survive reloading the page and closing the browser, but not clearing the site's data.</p>
+        <p>Your programs are saved in this browser (not on any server) as you type and every time you run, each with its test input and any files marked <b>Keep</b>. They survive reloading the page and closing the browser, but not clearing the site's data. On a shared computer, anyone using the same browser account can see them.</p>
+        <p><b>New</b> (the page with a plus) starts a new program; the one you were on is kept. <b>History</b> (the clock) opens a list of your recent programs, newest first, each with its language, when it was last changed and a line of its code. Click one to carry on with it. Changing an old program and running it brings it back to the top. Choosing another language goes to the program you last used in that language, unless you have just pressed New.</p>
+        <p><b>Keep last</b>, at the top of the list, sets how many are kept (20 to begin with). When there are more, the oldest are deleted, so download or share anything you want to keep for good.</p>
 
         <h2 id="sharing">Sharing a program</h2>
         <p><b>Share</b>, at the top of the page, makes a link that opens a program here in the right language. It shares the program in the editor, or a file you keep online:</p>
@@ -74,7 +76,7 @@
           <li><b>GitHub Gist</b>, <b>GitHub repository</b> and <b>Google Drive</b>: step-by-step instructions for putting the file online, then finding it by your GitHub username or its address, or pasting Drive's share link. The link is checked before you are given it. It follows the file, so changing the file changes what the link opens, usually within a few minutes.</li>
         </ul>
         <p>The <b>Test Input</b> and any text data files can go with the program. A file on GitHub or Drive must be public to be shared, so anyone can read it: leave out names, passwords and anything else private. Many school Google accounts do not allow a file to be shared with “Anyone with the link”.</p>
-        <p>Opening a shared program never touches your own. It is kept separately in this browser with whatever you change in it, so opening the same link again carries on where you left off. <b>Start again</b> goes back to the shared version, and <b>My own programs</b> returns to yours. A shared program never runs by itself. A program shared from Google Drive is fetched through this site, because Drive does not let other sites read its files directly; it is not kept beyond a minute.</p>
+        <p>Opening a share link adds the program to your <a href="#saving">History</a> and never changes the ones already there. Whatever you change in it is saved like any other program: find it again in History. Following the same link again gives a fresh copy and keeps the one you changed. A shared program never runs by itself. A program shared from Google Drive is fetched through this site, because Drive does not let other sites read its files directly; it is not kept beyond a minute.</p>
 
         <h2 id="languages">Notes for each language</h2>
         <table>
@@ -137,6 +139,7 @@
             <tr><td><code>traceMaxSteps</code></td><td>The most steps a trace records, 1,000 to 50,000. Default 5,000. (A trace also stops at 64 MB.)</td></tr>
             <tr><td><code>autocomplete</code></td><td><code>false</code> for no suggestions as you type at all, not even keywords (for a competition, say). Default <code>true</code>.</td></tr>
             <tr><td><code>features</code></td><td><code>{ files: false, trace: false }</code> hides the Data files panel or the Trace switch.</td></tr>
+            <tr><td><code>history</code></td><td><code>true</code> adds the <b>New</b> button and the <b>History</b> panel, keeping recent programs instead of one per language. Default <code>false</code>. Needs <code>persist</code>.</td></tr>
             <tr><td><code>echo</code></td><td>Whether the output shows each input line as the program reads it (the <b>Echo input</b> switch). Set, it overrides the user's saved choice. Display only: <code>stdout</code> never holds echoed input.</td></tr>
             <tr><td><code>onChange</code></td><td>Called with <code>{ language, code }</code> as the code changes.</td></tr>
             <tr><td><code>onRunComplete</code></td><td>Called with <code>{ language, exitCode, output, stdout, ms, ended, reason, summary }</code> after every run; <code>output</code> is everything the output pane shows, <code>stdout</code> only what the program printed to standard output (no echoed input, no errors, no notes such as <code>[Finished in …]</code>); <code>ended</code> is <code>'stopped'</code>, <code>'timeout'</code>, <code>'limit'</code> or <code>'crashed'</code> when the program did not end by itself, <code>reason</code> says why it ended when it did (<code>{ kind: 'exception', name, message, line }</code>, <code>'compile'</code>, <code>'exit'</code>, <code>'trace-limit'</code>…), and <code>summary</code> is that in words, as the status line shows it.</td></tr>
@@ -158,6 +161,7 @@
             <tr><td><code>setTraceMaxSteps(n)</code></td><td>Change <code>traceMaxSteps</code> from the next run on.</td></tr>
             <tr><td><code>getBreakpoints()</code>, <code>setBreakpoints(lines)</code></td><td>Read or replace the breakpoints (line numbers) in the current language.</td></tr>
             <tr><td><code>exitTrace()</code></td><td>Leave Post-Run Trace Mode, back to editing.</td></tr>
+            <tr><td><code>newProgram()</code></td><td>Start a new program, as the <b>New</b> button does (only with <code>history</code>).</td></tr>
             <tr><td><code>setAutocomplete(on)</code></td><td>Switch suggestions as you type on or off, at once.</td></tr>
             <tr><td><code>destroy()</code></td><td>Remove the editor and end its workers.</td></tr>
           </tbody>

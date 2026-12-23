@@ -132,6 +132,12 @@ export class FileSet {
     this.onChange();
   }
 
+  /** Another program's files, in place of these. */
+  replace(files: DataFile[]): void {
+    this.files = files;
+    this.onChange();
+  }
+
   kept(): KeptFile[] {
     return this.files.filter((f) => f.keep && f.badge !== 'deleted').map((f) => ({ name: f.name, data: f.data }));
   }
