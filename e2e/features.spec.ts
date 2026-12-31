@@ -72,6 +72,23 @@ test('a print flood is stopped at the output limit and the next run works', asyn
   expect(errors).toEqual([]);
 });
 
+test('Python reads a very long Test Input in full, and none of it reaches the next run', async ({ page }) => {
+  const errors = watchForErrors(page);
+  await openFresh(page);
+  const short = 'abcdefghi\n'.repeat(100_000);
+  const long = `${'x'.repeat(100_000)}\nend\n`;
+  await setCode(page, 'python', 'import sys\nprint(len(sys.stdin.read()))\n', short);
+  expect(await runAndWait(page)).toBe('1000000\n');
+  await setCode(page, 'python', 'print(len(input()), input())\n', long);
+  expect(await runAndWait(page)).toContain('100000 end\n');
+  // Leaves some unread, in Python's buffer and in the queue, and closes stdin.
+  await setCode(page, 'python', 'import sys\nprint(sys.stdin.read(5))\nsys.stdin.close()\n', long);
+  expect(await runAndWait(page)).toBe('xxxxx\n');
+  await setCode(page, 'python', 'import sys\nprint(repr(input()), repr(sys.stdin.read()))\n', 'one\ntwo\n');
+  expect(await runAndWait(page)).toContain("'one' 'two\\n'");
+  expect(errors).toEqual([]);
+});
+
 test('code, input and kept files survive a reload; other files do not', async ({ page }) => {
   const errors = watchForErrors(page);
   await openFresh(page);

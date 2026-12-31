@@ -73,6 +73,9 @@ bundle. The secrets are `CLOUDFLARE_API_TOKEN` (Cloudflare Pages: Edit) and `CLO
 
 ### Python
 - Pyodide's JSPI is deleted before loading: terminating a worker mid-JSPI call can kill the tab.
+- stdin is given to Pyodide as a `read` handler (`StdinBytes`), never its `stdin` callback, which
+  reports end of input at 8,192 bytes and keeps the leftovers for the next run. RESET makes a new
+  `sys.stdin` each run.
 - Files are mounted in `/work` and the run chdirs there; never walk `/` (it holds Pyodide's stdlib).
   `gc.collect()` runs before collecting files, so files a program never closed are flushed.
 - **tkinter and turtle** (`python/tk/`): pythoncoder's pure-Python tkinter package and CPython 3.13's

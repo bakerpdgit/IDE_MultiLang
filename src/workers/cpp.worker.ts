@@ -14,7 +14,7 @@
 import type { EndReason, RunFile, RunRequest } from '../ide/runner/protocol';
 import { RESULT_MAX_FILE_BYTES, RESULT_MAX_FILES } from '../ide/runner/protocol';
 import type { TraceStep } from '../ide/trace/format';
-import { InputQueue, Output, OutputLimitError, onMessages, post } from './common';
+import { InputQueue, Output, OutputLimitError, StdinBytes, onMessages, post } from './common';
 import { TraceSink } from './traceSink';
 import { instrumentCpp, tidyStep, TraceStream, tracedProgram } from './cpp/cppTrace';
 import { parseClangLog } from './cpp/diagnostics';
@@ -69,26 +69,6 @@ onMessages(async (m) => {
 });
 
 const FILE = 'main.cpp';
-
-/** Bytes for stdin: whole lines from the Test Input, echoed as each is first read. */
-class Stdin {
-  private pending = new Uint8Array(0);
-  constructor(
-    private input: InputQueue,
-    private onLine: (line: string) => void,
-  ) {}
-  read(max: number): Uint8Array {
-    if (this.pending.length === 0) {
-      const line = this.input.line();
-      if (line === null) return new Uint8Array(0);
-      this.onLine(line);
-      this.pending = new TextEncoder().encode(line + '\n');
-    }
-    const chunk = this.pending.subarray(0, max);
-    this.pending = this.pending.subarray(chunk.length);
-    return chunk;
-  }
-}
 
 /** A trap inside the student's program, in words. */
 function describeTrap(e: unknown): string {
@@ -156,7 +136,7 @@ async function run(id: number, req: RunRequest): Promise<void> {
       if (untraced) notes.push(untraced);
       if (diags.some((d) => d.severity === 'warning')) post({ type: 'info', s: built.log });
       post({ type: 'status', text: 'Running…' });
-      const stdin = new Stdin(new InputQueue(req.input), (line) => {
+      const stdin = new StdinBytes(new InputQueue(req.input), (line) => {
         if (req.echo) out.write('echo', line + '\n');
       });
       sink = traced ? new TraceSink(post) : null;
