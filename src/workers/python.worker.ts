@@ -14,14 +14,14 @@
 import type { PyodideAPI } from 'pyodide';
 import type { EndReason, RunRequest } from '../ide/runner/protocol';
 import type { TraceStep } from '../ide/trace/format';
-import { InputQueue, Output, OutputLimitError, onMessages, post } from './common';
+import { InputQueue, Output, OutputLimitError, StdinBytes, onMessages, post } from './common';
 import { TraceSink } from './traceSink';
 import { collectFiles, mountFiles, type EmFS } from './emfs';
 import { TK_SETUP, usesTk } from './python/tk/setup';
 
 const WORK = '/work';
 const out = new Output();
-let input = new InputQueue('');
+let input = new StdinBytes(new InputQueue(''));
 let echo = false;
 let pyodide: Promise<PyodideAPI> | null = null;
 let base = '';
@@ -104,7 +104,17 @@ function load(): Promise<PyodideAPI> {
     py.setStderr(decoderSink('err'));
     // sys.stdin hands out one line per read, as a terminal would, so input() and
     // sys.stdin.readline() can be mixed with sys.stdin.read().
-    py.setStdin({ stdin: () => input.chunk(1 << 20) || null, isatty: false });
+    // `read`, not Pyodide's simpler `stdin` callback: that one reports the end of the input whenever
+    // a read fills Python's 8 KB buffer part-way through a line, and keeps the rest of the line for
+    // the next run.
+    py.setStdin({
+      read: (buffer: Uint8Array) => {
+        const bytes = input.read(buffer.length);
+        buffer.set(bytes);
+        return bytes.length;
+      },
+      isatty: false,
+    });
     py.registerJsModule('_ide', {
       echo: (s: string) => {
         if (echo) out.write('echo', s);
@@ -181,7 +191,7 @@ async function run(id: number, req: RunRequest): Promise<void> {
     return;
   }
   out.reset();
-  input = new InputQueue(req.input);
+  input = new StdinBytes(new InputQueue(req.input));
   echo = req.echo;
   const fs = emFs(py);
   let exitCode = 1;
@@ -299,6 +309,12 @@ for _r_name, _r_mod in list(_r_sys.modules.items()):
         _r_sys.modules.pop(_r_name, None)
 _r_il.invalidate_caches()
 _r_sys.argv = ['main.py']
+# A new sys.stdin: the old one may hold input the last program read ahead, or be closed or replaced.
+import io as _r_io
+_r_raw = _r_io.FileIO(0, 'rb', closefd=False)
+_r_raw.name = '<stdin>'
+_r_sys.stdin = _r_sys.__stdin__ = _r_io.TextIOWrapper(_r_io.BufferedReader(_r_raw), encoding='utf-8')
+del _r_io, _r_raw
 if '/work' not in _r_sys.path:
     _r_sys.path.insert(0, '/work')
 del _r_sys, _r_il

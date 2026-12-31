@@ -85,7 +85,7 @@ export class Output {
 
 /**
  * The Test Input, consumed as a line-reading program would: `line()` takes the next line (null at
- * the end), `rest()` takes everything left, `read(n)` takes up to n characters.
+ * the end), `rest()` takes everything left.
  */
 export class InputQueue {
   private pos = 0;
@@ -107,19 +107,33 @@ export class InputQueue {
     this.pos = end < 0 ? stop : end + 1;
     return s;
   }
-  /** Up to the end of the next line, newline included (what a read() of a terminal returns). */
-  chunk(max: number): string {
-    if (this.done) return '';
-    const end = this.text.indexOf('\n', this.pos);
-    const stop = Math.min(end < 0 ? this.text.length : end + 1, this.pos + max);
-    const s = this.text.slice(this.pos, stop);
-    this.pos = stop;
-    return s;
-  }
   rest(): string {
     const s = this.text.slice(this.pos);
     this.pos = this.text.length;
     return s;
+  }
+}
+
+/**
+ * The Test Input as the bytes a read of stdin returns: never past the end of a line in one read (as
+ * a terminal), and nothing only at the very end. `onLine` hears each line as it is first read.
+ */
+export class StdinBytes {
+  private pending = new Uint8Array(0);
+  constructor(
+    private readonly input: InputQueue,
+    private readonly onLine?: (line: string) => void,
+  ) {}
+  read(max: number): Uint8Array {
+    if (this.pending.length === 0) {
+      const line = this.input.line();
+      if (line === null) return new Uint8Array(0);
+      this.onLine?.(line);
+      this.pending = utf8.encode(line + '\n');
+    }
+    const chunk = this.pending.subarray(0, max);
+    this.pending = this.pending.subarray(chunk.length);
+    return chunk;
   }
 }
 

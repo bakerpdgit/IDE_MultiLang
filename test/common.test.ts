@@ -4,7 +4,7 @@ import { OUTPUT_MAX_LINES } from '../src/ide/runner/protocol';
 
 const posted: FromWorker[] = [];
 (globalThis as unknown as { self: unknown }).self = { postMessage: (m: FromWorker) => posted.push(m) };
-const { InputQueue, Output, OutputLimitError } = await import('../src/workers/common');
+const { InputQueue, Output, OutputLimitError, StdinBytes } = await import('../src/workers/common');
 
 describe('InputQueue', () => {
   it('gives lines, treats a missing final newline as present and CRLF as LF', () => {
@@ -15,16 +15,21 @@ describe('InputQueue', () => {
     expect(q.done).toBe(true);
   });
 
-  it('chunk() stops at the end of a line, like a read from a terminal', () => {
-    const q = new InputQueue('hello\nworld\n');
-    expect(q.chunk(3)).toBe('hel');
-    expect(q.chunk(100)).toBe('lo\n');
-    expect(q.rest()).toBe('world\n');
-    expect(q.chunk(10)).toBe('');
-  });
-
   it('an empty input has no lines at all', () => {
     expect(new InputQueue('').line()).toBeNull();
+  });
+});
+
+describe('StdinBytes', () => {
+  it('gives a long line in full, in reads of any size, and nothing only at the end', () => {
+    const text = 'é'.repeat(50_000) + '\n\nlast\n';
+    const lines: string[] = [];
+    const stdin = new StdinBytes(new InputQueue(text), (l) => lines.push(l));
+    const got: number[] = [];
+    for (let b = stdin.read(8192); b.length; b = stdin.read(8192)) got.push(...b);
+    expect(new TextDecoder().decode(new Uint8Array(got))).toBe(text);
+    expect(lines.slice(1)).toEqual(['', 'last']);
+    expect(stdin.read(10).length).toBe(0);
   });
 });
 
